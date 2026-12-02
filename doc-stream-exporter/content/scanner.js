@@ -158,7 +158,11 @@
       segments.push({ id: 1, order: 1, text: (root.innerText || '').trim() });
       warnings.push('No structured message sections were detected; captured visible page text as a fallback.');
     }
+    const missingMessageIdCount = segments.filter((s) => !s.messageId).length;
+    const missingTimestampCount = segments.filter((s) => !s.timestamp).length;
     const unlinkedAttachmentCount = attachments.filter((a) => !(a.messageRef || (a.messageRefs && a.messageRefs.length) || (a.messageIds && a.messageIds.length))).length;
+    if (missingMessageIdCount) warnings.push(missingMessageIdCount + ' message(s) had no stable source message ID.');
+    if (missingTimestampCount) warnings.push(missingTimestampCount + ' message(s) had no source timestamp; captured order is retained.');
     if (unlinkedAttachmentCount) warnings.push(unlinkedAttachmentCount + ' attachment(s) could not be linked to a specific message.');
     const capture = {
       complete: reachedEnd && !stalledBeforeEnd && !limitReached,
@@ -166,6 +170,8 @@
       steps,
       segmentCount: segments.length,
       attachmentCount: attachments.length,
+      missingMessageIdCount,
+      missingTimestampCount,
       unlinkedAttachmentCount,
       warnings
     };
