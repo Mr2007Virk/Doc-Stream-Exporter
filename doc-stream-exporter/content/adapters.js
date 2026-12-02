@@ -70,6 +70,7 @@
         return;
       }
       if (a.messageId) a.messageIds = [a.messageId];
+      if (a.messageId && !a.messageRef) a.messageRef = 'id:' + a.messageId;
       byKey.set(key, a);
       attachments.push(a);
     };
@@ -201,15 +202,29 @@
   DSX.discoverDomAttachments = function (root) {
     root = root || document.body;
     const found = [];
-    const seen = new Set();
+    const byUrl = new Map();
     const isOwn = (n) => DSX.uiHost && DSX.uiHost.contains(n);
     const add = (url, name, source, element) => {
-      if (!url || seen.has(url)) return;
-      seen.add(url);
+      if (!url) return;
       const message = element && element.closest ? element.closest('[data-message-id], [data-message-author-role], user-query, model-response, message-content, article') : null;
       const messageId = message && (message.getAttribute('data-message-id') || message.getAttribute('data-id') || message.id) || null;
-      const messageRole = message && message.getAttribute('data-message-author-role') || null;
-      found.push({ id: url, url, name: DSX.sanitizeFilename(name, 'file-' + (found.length + 1)), mime: guessMime(name) || guessMime(url), size: 0, source, messageId, messageIds: messageId ? [messageId] : [], messageRole });
+      const messageText = message ? (message.innerText || message.textContent || '').trim() : '';
+      const messageRef = messageId ? 'id:' + messageId : messageText ? 't:' + messageText.slice(0, 120) : null;
+      const previous = byUrl.get(url);
+      if (previous) {
+        if (messageId) {
+          previous.messageIds = previous.messageIds || [];
+          if (!previous.messageIds.includes(messageId)) previous.messageIds.push(messageId);
+        }
+        if (messageRef) {
+          previous.messageRefs = previous.messageRefs || [];
+          if (!previous.messageRefs.includes(messageRef)) previous.messageRefs.push(messageRef);
+        }
+        return;
+      }
+      const item = { id: url, url, name: DSX.sanitizeFilename(name, 'file-' + (found.length + 1)), mime: guessMime(name) || guessMime(url), size: 0, source, messageId, messageIds: messageId ? [messageId] : [], messageRef, messageRefs: messageRef ? [messageRef] : [], messageRole: message && message.getAttribute('data-message-author-role') || null };
+      byUrl.set(url, item);
+      found.push(item);
     };
 
     root.querySelectorAll('a[href]').forEach((a) => {
