@@ -28,6 +28,9 @@ jobs:
       - name: Install development dependencies
         run: npm ci
 
+      - name: Report dependency audit details
+        run: npm audit --json || true
+
       - name: Check JavaScript syntax
         run: npm run check
 
