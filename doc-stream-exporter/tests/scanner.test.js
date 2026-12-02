@@ -43,6 +43,9 @@ test('deep scan explicitly reports when it stalls before reaching the end', asyn
     assert.equal(result.capture.reason, 'scroll_stalled');
     assert.ok(result.capture.warnings.some((warning) => warning.includes('before the bottom')));
     assert.equal(result.segments.length, 1);
+    assert.equal(result.capture.missingMessageIdCount, 1);
+    assert.equal(result.capture.missingTimestampCount, 1);
+    assert.ok(result.capture.warnings.some((warning) => warning.includes('no source timestamp')));
   } finally {
     global.document = previousDocument;
     global.getComputedStyle = previousGetComputedStyle;
