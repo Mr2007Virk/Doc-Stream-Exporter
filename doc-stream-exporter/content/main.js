@@ -38,6 +38,33 @@
     }
   }
 
+  async function buildArchiveReview() {
+    const prog = DSX.ui.progress('Building archive review…');
+    try {
+      const adapter = DSX.getAdapter();
+      let segments;
+      if (adapter && adapter.fetchConversation) {
+        const conv = await adapter.fetchConversation();
+        segments = conv.segments.map((s, i) => ({ id: i + 1, text: s.text, date: s.date || s.createdAt || null }));
+      } else {
+        const root = document.querySelector('main') || document.body;
+        const scan = await DSX.scanner.deepScan(root, {
+          onStep: (r) => DSX.discoverDomAttachments(r)
+        });
+        segments = scan.segments;
+      }
+      const result = DSX.archive.analyze(segments, {
+        title: pageTitle(),
+        sourceUrl: location.href
+      });
+      prog.close();
+      DSX.archive.openReview(result);
+    } catch (e) {
+      prog.close();
+      DSX.ui.toast('Archive analysis failed: ' + e.message, 7000);
+    }
+  }
+
   function exportWholeThread() {
     const root = document.querySelector('main') || document.body;
     scanElement(root);
@@ -48,6 +75,7 @@
     target: () => DSX.ui.startTarget(scanElement),
     browse: () => DSX.ui.browse(scanElement),
     api: exportViaApi,
-    whole: exportWholeThread
+    whole: exportWholeThread,
+    archive: buildArchiveReview
   });
 })(globalThis);
