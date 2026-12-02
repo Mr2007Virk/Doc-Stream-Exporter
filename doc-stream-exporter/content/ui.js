@@ -114,6 +114,13 @@
   };
 
   /* ---------- floating panel ---------- */
+  UI.togglePanel = function () {
+    if (!UI.panel) return false;
+    const show = UI.panel.style.display === 'none';
+    UI.panel.style.display = show ? '' : 'none';
+    return show;
+  };
+
   UI.buildPanel = function (handlers) {
     const adapter = DSX.getAdapter();
     const body = h('div', { class: 'body' },
