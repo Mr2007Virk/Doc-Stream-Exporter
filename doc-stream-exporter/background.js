@@ -1,0 +1,412 @@
+/* Doc Stream Exporter - background service worker.
+ * Handles account connections (Google, GitHub) and uploads (Drive/Docs, GitHub). */
+/* global chrome, importScripts */
+if (typeof importScripts === 'function') importScripts('shared.js');
+const DSX = globalThis.DSX;
+
+const SETTINGS_KEY = 'dsx_settings';
+const ACCOUNTS_KEY = 'dsx_accounts';
+const GOOGLE_SCOPES = [
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/userinfo.email'
+].join(' ');
+const DOC_LIMIT = 900000; // Google Docs caps a document at ~1.02M characters
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---------------- storage ---------------- */
+async function getSettings() {
+  const r = await chrome.storage.local.get(SETTINGS_KEY);
+  return r[SETTINGS_KEY] || {};
+}
+async function getAccounts() {
+  const r = await chrome.storage.local.get(ACCOUNTS_KEY);
+  const a = r[ACCOUNTS_KEY] || {};
+  return { google: a.google || {}, github: a.github || {} };
+}
+async function saveAccounts(a) {
+  await chrome.storage.local.set({ [ACCOUNTS_KEY]: a });
+}
+
+/* ---------------- http ---------------- */
+async function jsonFetch(url, init) {
+  const res = await fetch(url, init);
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
+  if (!res.ok) {
+    const e = data && data.error;
+    const msg = (e && (e.message || e.error_description)) || (typeof e === 'string' ? e : '') ||
+      (data && data.message) || res.statusText || 'request failed';
+    throw Object.assign(new Error(`${res.status}: ${msg}`), { status: res.status });
+  }
+  return data;
+}
+const bearer = (token, extra) => ({ Authorization: `Bearer ${token}`, ...(extra || {}) });
+
+/* ---------------- Google auth ---------------- */
+async function googleAuthorize(interactive, loginHint) {
+  const { googleClientId } = await getSettings();
+  if (!googleClientId) throw new Error('Google OAuth Client ID is not set. Open the extension settings and add it.');
+  const params = {
+    client_id: googleClientId,
+    response_type: 'token',
+    redirect_uri: chrome.identity.getRedirectURL(),
+    scope: GOOGLE_SCOPES,
+    include_granted_scopes: 'true',
+    prompt: interactive ? 'select_account' : 'none'
+  };
+  if (loginHint) params.login_hint = loginHint;
+  const redirect = await chrome.identity.launchWebAuthFlow({
+    url: 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams(params),
+    interactive
+  });
+  if (!redirect) throw new Error('Google sign-in was cancelled.');
+  const p = new URLSearchParams(new URL(redirect).hash.slice(1));
+  if (p.get('error')) throw new Error('Google sign-in failed: ' + p.get('error'));
+  return { token: p.get('access_token'), expiresAt: Date.now() + (Number(p.get('expires_in')) || 3600) * 1000 - 60000 };
+}
+
+async function googleUserinfo(token) {
+  return jsonFetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: bearer(token) });
+}
+
+async function connectGoogle() {
+  const t = await googleAuthorize(true);
+  const info = await googleUserinfo(t.token);
+  const accounts = await getAccounts();
+  accounts.google[info.email] = { email: info.email, name: info.name || '', token: t.token, expiresAt: t.expiresAt };
+  await saveAccounts(accounts);
+  return { id: info.email, label: info.email };
+}
+
+async function googleToken(email) {
+  const accounts = await getAccounts();
+  const acc = accounts.google[email];
+  if (!acc) throw new Error('Google account is not connected: ' + email);
+  if (acc.expiresAt > Date.now()) return acc.token;
+  let t;
+  try { t = await googleAuthorize(false, email); } catch (e) { t = await googleAuthorize(true, email); }
+  const info = await googleUserinfo(t.token);
+  if (info.email !== email) throw new Error(`You signed in as ${info.email}, but this export targets ${email}.`);
+  acc.token = t.token;
+  acc.expiresAt = t.expiresAt;
+  await saveAccounts(accounts);
+  return acc.token;
+}
+
+/* ---------------- GitHub auth (device flow, no client secret) ---------------- */
+async function connectGithub(onCode) {
+  const { githubClientId } = await getSettings();
+  if (!githubClientId) throw new Error('GitHub OAuth Client ID is not set. Open the extension settings and add it.');
+  const jsonHdr = { Accept: 'application/json', 'Content-Type': 'application/json' };
+  const d = await jsonFetch('https://github.com/login/device/code', {
+    method: 'POST', headers: jsonHdr, body: JSON.stringify({ client_id: githubClientId, scope: 'repo' })
+  });
+  if (!d.device_code) throw new Error(d.error_description || 'GitHub did not start the device flow. Enable "Device Flow" on your OAuth app.');
+  onCode({ user_code: d.user_code, verification_uri: d.verification_uri });
+  const deadline = Date.now() + d.expires_in * 1000;
+  let interval = d.interval || 5;
+  while (Date.now() < deadline) {
+    await sleep(interval * 1000);
+    const t = await jsonFetch('https://github.com/login/oauth/access_token', {
+      method: 'POST', headers: jsonHdr,
+      body: JSON.stringify({ client_id: githubClientId, device_code: d.device_code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' })
+    });
+    if (t.access_token) {
+      const user = await jsonFetch('https://api.github.com/user', { headers: bearer(t.access_token, { Accept: 'application/vnd.github+json' }) });
+      const accounts = await getAccounts();
+      accounts.github[user.login] = { login: user.login, name: user.name || '', token: t.access_token };
+      await saveAccounts(accounts);
+      return { id: user.login, label: user.login };
+    }
+    if (t.error === 'authorization_pending') continue;
+    if (t.error === 'slow_down') { interval += 5; continue; }
+    throw new Error(t.error_description || t.error || 'GitHub authorization failed.');
+  }
+  throw new Error('Timed out waiting for GitHub authorization.');
+}
+
+/* ---------------- accounts API for the UI ---------------- */
+async function listAccounts() {
+  const [a, s] = await Promise.all([getAccounts(), getSettings()]);
+  return {
+    google: Object.values(a.google).map((x) => ({ id: x.email, label: x.email })),
+    github: Object.values(a.github).map((x) => ({ id: x.login, label: x.login })),
+    config: { google: !!s.googleClientId, github: !!s.githubClientId },
+    partSize: s.partSize || 25000
+  };
+}
+
+async function disconnect(provider, id) {
+  const a = await getAccounts();
+  if (provider === 'google' && a.google[id]) {
+    try { await fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(a.google[id].token), { method: 'POST' }); } catch (e) { /* best effort */ }
+    delete a.google[id];
+  } else if (provider === 'github') delete a.github[id];
+  await saveAccounts(a);
+  return { ok: true };
+}
+
+/* ---------------- Google Drive / Docs ---------------- */
+const DRIVE = 'https://www.googleapis.com/drive/v3';
+
+async function driveCreateFolder(token, name) {
+  return jsonFetch(`${DRIVE}/files?fields=id,webViewLink`, {
+    method: 'POST', headers: bearer(token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder' })
+  });
+}
+
+async function driveUpload(token, folderId, name, mime, bytes) {
+  const boundary = 'dsx' + Math.random().toString(36).slice(2);
+  const meta = JSON.stringify({ name, parents: [folderId] });
+  const body = new Blob([
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: ${mime || 'application/octet-stream'}\r\n\r\n`,
+    bytes,
+    `\r\n--${boundary}--`
+  ]);
+  return jsonFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', {
+    method: 'POST', headers: bearer(token, { 'Content-Type': `multipart/related; boundary=${boundary}` }), body
+  });
+}
+
+async function driveShareAnyone(token, fileId) {
+  return jsonFetch(`${DRIVE}/files/${fileId}/permissions`, {
+    method: 'POST', headers: bearer(token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ role: 'reader', type: 'anyone' })
+  });
+}
+
+async function createGoogleDoc(token, folderId, title, text) {
+  const jsonHdr = bearer(token, { 'Content-Type': 'application/json' });
+  const doc = await jsonFetch('https://docs.googleapis.com/v1/documents', { method: 'POST', headers: jsonHdr, body: JSON.stringify({ title }) });
+  for (const chunk of DSX.chunkText(text, 50000)) {
+    await jsonFetch(`https://docs.googleapis.com/v1/documents/${doc.documentId}:batchUpdate`, {
+      method: 'POST', headers: jsonHdr,
+      body: JSON.stringify({ requests: [{ insertText: { endOfSegmentLocation: { segmentId: '' }, text: chunk } }] })
+    });
+  }
+  const meta = await jsonFetch(`${DRIVE}/files/${doc.documentId}?fields=parents`, { headers: bearer(token) });
+  const remove = (meta.parents || []).join(',');
+  await jsonFetch(`${DRIVE}/files/${doc.documentId}?addParents=${folderId}${remove ? `&removeParents=${remove}` : ''}&fields=id`, {
+    method: 'PATCH', headers: jsonHdr, body: '{}'
+  });
+  return { id: doc.documentId, url: `https://docs.google.com/document/d/${doc.documentId}/edit` };
+}
+
+async function exportToDrive(job, files, progress) {
+  const token = await googleToken(job.account);
+  const cfg = job.google || {};
+  const folder = await driveCreateFolder(token, cfg.folderName || job.title);
+  const folderUrl = `https://drive.google.com/drive/folders/${folder.id}`;
+  progress(5, 'Created Drive folder');
+  const links = [{ label: 'Open Drive folder', url: folderUrl }];
+  const shareIds = [];
+
+  const fileLinks = new Map();
+  if (job.saveAttachmentFiles) {
+    const todo = job.attachments.filter((a) => files.has(a.idx));
+    for (let i = 0; i < todo.length; i++) {
+      const a = todo[i];
+      progress(5 + Math.round((i / Math.max(1, todo.length)) * 55), `Uploading ${a.fileName} (${i + 1}/${todo.length})`);
+      const f = files.get(a.idx);
+      const up = await driveUpload(token, folder.id, a.fileName, f.meta.mime, DSX.concatBytes(f.chunks));
+      fileLinks.set(a.idx, up.webViewLink || `https://drive.google.com/file/d/${up.id}/view`);
+      shareIds.push(up.id);
+    }
+  }
+
+  const docs = DSX.composeDocs(job.docs, job.attachments, {
+    embed: job.embedAttachments,
+    linkFor: (a) => fileLinks.get(a.idx) || ''
+  });
+  const combined = job.layout !== 'parts';
+  for (let i = 0; i < docs.length; i++) {
+    const d = docs[i];
+    progress(60 + Math.round((i / docs.length) * 30), `Writing ${d.name}`);
+    if (combined) {
+      const pieces = DSX.chunkText(d.text, DOC_LIMIT);
+      for (let p = 0; p < pieces.length; p++) {
+        const title = pieces.length > 1 ? `${job.title} (part ${p + 1})` : job.title;
+        const doc = await createGoogleDoc(token, folder.id, title, pieces[p]);
+        links.push({ label: pieces.length > 1 ? `Google Doc (part ${p + 1})` : 'Open Google Doc', url: doc.url });
+        shareIds.push(doc.id);
+      }
+    } else {
+      const up = await driveUpload(token, folder.id, d.name, 'text/plain', DSX.encodeUtf8(d.text));
+      shareIds.push(up.id);
+    }
+  }
+
+  if (cfg.visibility === 'anyone') {
+    progress(92, 'Making items viewable by anyone with the link');
+    await driveShareAnyone(token, folder.id);
+    for (const id of shareIds) await driveShareAnyone(token, id);
+  }
+  progress(100, 'Done');
+  return { links, message: `Exported to Google Drive (${cfg.visibility === 'anyone' ? 'anyone with the link can view' : 'private'}).` };
+}
+
+/* ---------------- GitHub ---------------- */
+async function exportToGithub(job, files, progress) {
+  const acc = (await getAccounts()).github[job.account];
+  if (!acc) throw new Error('GitHub account is not connected: ' + job.account);
+  const cfg = job.github || {};
+  const gh = (path, init) => jsonFetch('https://api.github.com' + path, {
+    ...(init || {}),
+    headers: bearer(acc.token, { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' })
+  });
+
+  let repoInfo;
+  if (cfg.mode === 'new') {
+    progress(5, 'Creating repository');
+    repoInfo = await gh('/user/repos', {
+      method: 'POST',
+      body: JSON.stringify({ name: cfg.repo, private: cfg.visibility !== 'public', auto_init: true, description: 'Exported with Doc Stream Exporter' })
+    });
+  } else {
+    const [o, r] = String(cfg.repo || '').split('/');
+    if (!o || !r) throw new Error('Enter the repository as owner/name.');
+    repoInfo = await gh(`/repos/${o}/${r}`);
+  }
+  const owner = repoInfo.owner.login;
+  const repo = repoInfo.name;
+  const branch = cfg.branch || repoInfo.default_branch || 'main';
+
+  const branchSha = async (b) => {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try { return (await gh(`/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(b)}`)).object.sha; }
+      catch (e) {
+        if (e.status !== 404 && e.status !== 409) throw e;
+        if (cfg.mode !== 'new' || attempt === 5) return null; // freshly created repos need a moment
+        await sleep(1000);
+      }
+    }
+    return null;
+  };
+
+  progress(15, 'Reading branch');
+  let headSha = await branchSha(branch);
+  if (!headSha && branch !== repoInfo.default_branch) {
+    const base = await branchSha(repoInfo.default_branch);
+    if (base) {
+      await gh(`/repos/${owner}/${repo}/git/refs`, { method: 'POST', body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: base }) });
+      headSha = base;
+    }
+  }
+  if (!headSha) throw new Error('This repository has no commits yet. Add a README on GitHub (or use "New repository") and try again.');
+
+  const baseDir = String(cfg.path || '').replace(/^\/+|\/+$/g, '');
+  const prefix = baseDir ? baseDir + '/' : '';
+  const fileLinks = new Map();
+  const entries = []; // {path, bytes}
+  if (job.saveAttachmentFiles) {
+    job.attachments.forEach((a) => {
+      if (files.has(a.idx)) {
+        entries.push({ path: `${prefix}attachments/${a.fileName}`, bytes: DSX.concatBytes(files.get(a.idx).chunks) });
+        fileLinks.set(a.idx, `attachments/${a.fileName}`);
+      }
+    });
+  }
+  DSX.composeDocs(job.docs, job.attachments, { embed: job.embedAttachments, linkFor: (a) => fileLinks.get(a.idx) || '' })
+    .forEach((d) => entries.push({ path: prefix + d.name, bytes: DSX.encodeUtf8(d.text) }));
+
+  const tree = [];
+  for (let i = 0; i < entries.length; i++) {
+    progress(20 + Math.round((i / entries.length) * 60), `Uploading ${entries[i].path}`);
+    const blob = await gh(`/repos/${owner}/${repo}/git/blobs`, {
+      method: 'POST', body: JSON.stringify({ content: DSX.bytesToBase64(entries[i].bytes), encoding: 'base64' })
+    });
+    tree.push({ path: entries[i].path, mode: '100644', type: 'blob', sha: blob.sha });
+  }
+
+  progress(85, 'Creating commit');
+  const baseCommit = await gh(`/repos/${owner}/${repo}/git/commits/${headSha}`);
+  const newTree = await gh(`/repos/${owner}/${repo}/git/trees`, { method: 'POST', body: JSON.stringify({ base_tree: baseCommit.tree.sha, tree }) });
+  const commit = await gh(`/repos/${owner}/${repo}/git/commits`, {
+    method: 'POST',
+    body: JSON.stringify({ message: cfg.message || `Add export: ${job.title}`, tree: newTree.sha, parents: [headSha] })
+  });
+  await gh(`/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, { method: 'PATCH', body: JSON.stringify({ sha: commit.sha }) });
+
+  progress(100, 'Done');
+  const where = baseDir ? `/tree/${branch}/${baseDir}` : `/tree/${branch}`;
+  return {
+    links: [
+      { label: 'Open in GitHub', url: `https://github.com/${owner}/${repo}${where}` },
+      { label: 'View commit', url: commit.html_url || `https://github.com/${owner}/${repo}/commit/${commit.sha}` }
+    ],
+    message: `Committed ${entries.length} file(s) to ${owner}/${repo} (${repoInfo.private ? 'private' : 'public'}).`
+  };
+}
+
+/* ---------------- plumbing ---------------- */
+async function runExport(job, files, progress) {
+  if (job.destination === 'gdrive') return exportToDrive(job, files, progress);
+  if (job.destination === 'github') return exportToGithub(job, files, progress);
+  throw new Error('Unknown destination: ' + job.destination);
+}
+
+async function fetchForContent(url) {
+  const res = await fetch(url, { credentials: 'include' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const buf = new Uint8Array(await res.arrayBuffer());
+  if (buf.length > 40 * 1024 * 1024) throw new Error('File is larger than 40 MB');
+  return { b64: DSX.bytesToBase64(buf), mime: res.headers.get('content-type') || '' };
+}
+
+function safePost(port, msg) { try { port.postMessage(msg); } catch (e) { /* port closed */ } }
+
+function handleExportPort(port) {
+  let job = null;
+  const files = new Map();
+  port.onMessage.addListener(async (msg) => {
+    try {
+      if (msg.op === 'job') job = msg.job;
+      else if (msg.op === 'file-begin') files.set(msg.idx, { meta: msg.meta, chunks: [] });
+      else if (msg.op === 'file-chunk') files.get(msg.idx).chunks.push(DSX.base64ToBytes(msg.b64));
+      else if (msg.op === 'run') {
+        const result = await runExport(job, files, (pct, message) => safePost(port, { op: 'progress', pct, message }));
+        safePost(port, { op: 'done', result });
+      }
+    } catch (e) {
+      safePost(port, { op: 'error', message: e && e.message ? e.message : String(e) });
+    }
+  });
+}
+
+function handleAuthPort(port) {
+  port.onMessage.addListener(async (msg) => {
+    if (msg.op !== 'connect') return;
+    try {
+      const account = msg.provider === 'google'
+        ? await connectGoogle()
+        : await connectGithub((c) => safePost(port, { op: 'code', ...c }));
+      safePost(port, { op: 'connected', account });
+    } catch (e) {
+      safePost(port, { op: 'error', message: e && e.message ? e.message : String(e) });
+    }
+  });
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === 'dsx-export') handleExportPort(port);
+  else if (port.name === 'dsx-auth') handleAuthPort(port);
+});
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  (async () => {
+    switch (msg && msg.type) {
+      case 'dsx:accounts': return listAccounts();
+      case 'dsx:disconnect': return disconnect(msg.provider, msg.id);
+      case 'dsx:open-options': chrome.runtime.openOptionsPage(); return { ok: true };
+      case 'dsx:fetch': return fetchForContent(msg.url);
+      default: return { error: 'Unknown message' };
+    }
+  })().then(sendResponse, (e) => sendResponse({ error: e && e.message ? e.message : String(e) }));
+  return true;
+});
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { exportToDrive, exportToGithub, getAccounts, saveAccounts, listAccounts, googleToken };
+}

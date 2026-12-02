@@ -1,0 +1,240 @@
+/* UI shell: shadow-DOM host, floating panel, target picker, progress card, section browser. */
+(function (g) {
+  'use strict';
+  const DSX = g.DSX;
+  const UI = (DSX.ui = {});
+
+  const CSS = `
+  :host, * { box-sizing: border-box; }
+  * { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .panel, .overlay, .toast, .hl, .hl-label { pointer-events: auto; }
+  .panel { position: fixed; right: 16px; bottom: 16px; width: 232px; background: #1b1f27; color: #e8ecf2;
+    border: 1px solid #343c4a; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.45); font-size: 13px; }
+  .panel header { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; cursor: grab;
+    border-bottom: 1px solid #343c4a; font-weight: 600; user-select: none; }
+  .panel header button { background: none; border: 0; color: #9aa4b5; cursor: pointer; font-size: 16px; line-height: 1; }
+  .panel .body { padding: 10px; display: grid; gap: 7px; }
+  .panel.min .body { display: none; }
+  .btn { background: #242a35; color: #e8ecf2; border: 1px solid #343c4a; border-radius: 7px; padding: 8px 10px; font-size: 13px;
+    cursor: pointer; text-align: left; }
+  .btn:hover:not(:disabled) { border-color: #5aa9ff; }
+  .btn:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #5aa9ff; outline-offset: 1px; }
+  .btn.primary { background: #2f6fd6; border-color: #2f6fd6; color: #fff; text-align: center; font-weight: 600; }
+  .btn.primary:hover:not(:disabled) { background: #3b7ce6; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn.small { padding: 4px 8px; font-size: 12px; }
+  .hint { color: #9aa4b5; font-size: 12px; line-height: 1.4; }
+  .hl { position: fixed; border: 2px solid #5aa9ff; background: rgba(90,169,255,.14); pointer-events: none; z-index: 1; border-radius: 3px; }
+  .hl-label { position: fixed; background: #2f6fd6; color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 3px; pointer-events: none; z-index: 2; }
+  .toast { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); background: #1b1f27; color: #e8ecf2; border: 1px solid #343c4a;
+    border-radius: 8px; padding: 8px 14px; font-size: 13px; z-index: 5; }
+  .overlay { position: fixed; inset: 0; background: rgba(8,10,14,.62); display: flex; align-items: center; justify-content: center; z-index: 10; }
+  .card { background: #1b1f27; color: #e8ecf2; border: 1px solid #343c4a; border-radius: 12px; width: min(680px, 94vw); max-height: 90vh;
+    display: flex; flex-direction: column; font-size: 13px; box-shadow: 0 20px 60px rgba(0,0,0,.55); }
+  .card.narrow { width: min(420px, 92vw); }
+  .card > header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid #343c4a; }
+  .card > header h2 { margin: 0; font-size: 16px; font-weight: 650; }
+  .card .x { background: none; border: 0; color: #9aa4b5; font-size: 20px; cursor: pointer; }
+  .card .scroll { overflow: auto; padding: 4px 18px 14px; }
+  .card > footer { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid #343c4a; }
+  .card > footer .sum { margin-right: auto; color: #9aa4b5; font-size: 12px; }
+  .sec { padding: 12px 0; border-bottom: 1px solid #2a313d; }
+  .sec:last-child { border-bottom: 0; }
+  .sec h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; }
+  .bar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+  .bar .grow { flex: 1; }
+  .list { max-height: 150px; overflow: auto; border: 1px solid #2a313d; border-radius: 7px; }
+  .item { display: flex; gap: 8px; align-items: flex-start; padding: 5px 8px; border-bottom: 1px solid #242a35; }
+  .item:last-child { border-bottom: 0; }
+  .item .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .m { color: #9aa4b5; font-size: 11px; white-space: nowrap; }
+  .item .bad { color: #ff8e8e; }
+  .item .good { color: #7fd6a2; }
+  .empty { padding: 10px; color: #9aa4b5; }
+  label.row { display: flex; align-items: center; gap: 8px; margin: 5px 0; cursor: pointer; }
+  .field { display: grid; gap: 3px; margin: 8px 0; }
+  .field > span { color: #9aa4b5; font-size: 12px; }
+  input[type=text], input[type=number], select { background: #12151b; color: #e8ecf2; border: 1px solid #343c4a; border-radius: 6px;
+    padding: 7px 9px; font-size: 13px; width: 100%; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .dest { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 6px; }
+  .dest label { border: 1px solid #343c4a; border-radius: 8px; padding: 9px 10px; cursor: pointer; display: flex; gap: 8px; align-items: center; }
+  .dest label.on { border-color: #5aa9ff; background: #202838; }
+  .subpanel { border: 1px solid #2a313d; border-radius: 8px; padding: 4px 12px 10px; margin-top: 6px; }
+  .code { font: 600 20px ui-monospace, Menlo, Consolas, monospace; letter-spacing: 2px; background: #12151b; border: 1px dashed #5aa9ff;
+    border-radius: 8px; padding: 10px; text-align: center; margin: 8px 0; user-select: all; }
+  .progress { height: 6px; background: #242a35; border-radius: 4px; overflow: hidden; margin: 10px 0; }
+  .progress > i { display: block; height: 100%; width: 0; background: #5aa9ff; transition: width .2s; }
+  .log { max-height: 160px; overflow: auto; background: #12151b; border-radius: 7px; padding: 8px 10px; color: #b9c2d0; font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+  .err { color: #ff8e8e; margin: 8px 0; }
+  .ok { color: #7fd6a2; margin: 8px 0; }
+  a.link { color: #7db8ff; display: inline-block; margin: 2px 10px 2px 0; }
+  .warn { color: #f0c36b; font-size: 12px; margin: 6px 0; }
+  `;
+
+  function h(tag, props) {
+    const n = document.createElement(tag);
+    const later = [];
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v === false || v == null) continue;
+      if (k === 'class') n.className = v;
+      else if (k === 'text') n.textContent = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (k === 'value' || k === 'checked' || k === 'disabled') later.push([k, v]);
+      else n.setAttribute(k, v === true ? '' : v);
+    }
+    for (let i = 2; i < arguments.length; i++) {
+      [].concat(arguments[i]).forEach((kid) => {
+        if (kid == null || kid === false) return;
+        n.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+      });
+    }
+    later.forEach(([k, v]) => { n[k] = v; });
+    return n;
+  }
+  UI.h = h;
+
+  UI.mount = function () {
+    if (UI.host) return;
+    const host = document.createElement('div');
+    host.id = 'dsx-host';
+    host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;';
+    const root = host.attachShadow({ mode: 'open' });
+    root.append(h('style', { text: CSS }));
+    document.documentElement.appendChild(host);
+    UI.host = host;
+    UI.root = root;
+    DSX.uiHost = host;
+  };
+
+  UI.toast = function (msg, ms) {
+    const t = h('div', { class: 'toast', text: msg });
+    UI.root.append(t);
+    setTimeout(() => t.remove(), ms || 3500);
+  };
+
+  /* ---------- floating panel ---------- */
+  UI.buildPanel = function (handlers) {
+    const adapter = DSX.getAdapter();
+    const body = h('div', { class: 'body' },
+      h('button', { class: 'btn', text: 'Target an area…', onclick: handlers.target }),
+      h('button', { class: 'btn', text: 'Browse page sections…', onclick: handlers.browse }),
+      adapter && adapter.fetchConversation
+        ? h('button', { class: 'btn primary', text: 'Export full conversation', onclick: handlers.api })
+        : h('button', { class: 'btn primary', text: 'Export whole thread', onclick: handlers.whole }),
+      h('button', { class: 'btn small', text: 'Settings', onclick: () => DSX.exporter.openSettings() }),
+      h('div', { class: 'hint', text: adapter && adapter.fetchConversation ? 'Reads the conversation and its files directly.' : 'Scrolls the thread top to bottom and collects text and files.' })
+    );
+    const min = h('button', { title: 'Minimise', text: '–' });
+    const header = h('header', {}, h('span', { text: 'Doc Stream Exporter' }), min);
+    const panel = h('div', { class: 'panel' }, header, body);
+    min.addEventListener('click', () => { panel.classList.toggle('min'); });
+    // drag
+    let drag = null;
+    header.addEventListener('pointerdown', (e) => {
+      if (e.target === min) return;
+      const r = panel.getBoundingClientRect();
+      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+      header.setPointerCapture(e.pointerId);
+    });
+    header.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      panel.style.left = Math.max(0, Math.min(innerWidth - 60, e.clientX - drag.dx)) + 'px';
+      panel.style.top = Math.max(0, Math.min(innerHeight - 40, e.clientY - drag.dy)) + 'px';
+      panel.style.right = 'auto';
+      panel.style.bottom = 'auto';
+    });
+    header.addEventListener('pointerup', () => { drag = null; });
+    UI.root.append(panel);
+    UI.panel = panel;
+  };
+
+  /* ---------- target picker ---------- */
+  UI.startTarget = function (onPick) {
+    UI.stopTarget();
+    UI.panel.style.display = 'none';
+    let current = null;
+    let depthChain = [];
+    let depthIdx = 0;
+    const box = h('div', { class: 'hl' });
+    const label = h('div', { class: 'hl-label' });
+    const tip = h('div', { class: 'toast', text: 'Click the area to export. ↑/↓ widen or narrow, Esc cancels.' });
+    UI.root.append(box, label, tip);
+
+    const own = (t) => t === UI.host;
+    const draw = (el) => {
+      current = el;
+      if (!el) { box.style.display = label.style.display = 'none'; return; }
+      const r = el.getBoundingClientRect();
+      Object.assign(box.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+      label.textContent = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + '  ' + Math.round(r.width) + '×' + Math.round(r.height);
+      Object.assign(label.style, { display: 'block', left: r.left + 'px', top: Math.max(0, r.top - 20) + 'px' });
+    };
+    const onMove = (e) => {
+      if (own(e.target)) return;
+      depthChain = [];
+      for (let n = e.target; n && n !== document.documentElement; n = n.parentElement) depthChain.push(n);
+      depthIdx = 0;
+      draw(depthChain[0]);
+    };
+    const onClick = (e) => {
+      if (own(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const el = current;
+      UI.stopTarget();
+      if (el) onPick(el);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { UI.stopTarget(); return; }
+      if (e.key === 'ArrowUp' && depthChain.length) { depthIdx = Math.min(depthChain.length - 1, depthIdx + 1); draw(depthChain[depthIdx]); e.preventDefault(); }
+      if (e.key === 'ArrowDown' && depthChain.length) { depthIdx = Math.max(0, depthIdx - 1); draw(depthChain[depthIdx]); e.preventDefault(); }
+    };
+    document.addEventListener('mousemove', onMove, true);
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('keydown', onKey, true);
+    UI._stopTarget = () => {
+      document.removeEventListener('mousemove', onMove, true);
+      document.removeEventListener('click', onClick, true);
+      document.removeEventListener('keydown', onKey, true);
+      box.remove(); label.remove(); tip.remove();
+      UI.panel.style.display = '';
+      UI._stopTarget = null;
+    };
+  };
+  UI.stopTarget = function () { if (UI._stopTarget) UI._stopTarget(); };
+
+  /* ---------- progress card ---------- */
+  UI.progress = function (title) {
+    const fill = h('i');
+    const msg = h('div', { class: 'hint', text: 'Starting…' });
+    const card = h('div', { class: 'card narrow' },
+      h('header', {}, h('h2', { text: title })),
+      h('div', { class: 'scroll' }, h('div', { class: 'progress' }, fill), msg));
+    const overlay = h('div', { class: 'overlay' }, card);
+    UI.root.append(overlay);
+    return {
+      update(pct, text) { if (pct != null) fill.style.width = pct + '%'; if (text) msg.textContent = text; },
+      close() { overlay.remove(); }
+    };
+  };
+
+  /* ---------- section browser ---------- */
+  UI.browse = function (onPick) {
+    const sections = DSX.scanner.listSections();
+    const close = () => overlay.remove();
+    const list = h('div', { class: 'list', style: 'max-height:50vh' },
+      sections.length ? sections.map((s) => h('div', { class: 'item' },
+        h('div', { class: 't', text: `${s.label}  (${s.length.toLocaleString()} chars)` }),
+        h('button', { class: 'btn small', text: 'Use', onclick: () => { close(); onPick(s.el); } }),
+        h('button', { class: 'btn small', text: 'Show', onmouseenter: () => { s.el.scrollIntoView({ block: 'center' }); } })
+      )) : h('div', { class: 'empty', text: 'No large content areas found. Use "Target an area" instead.' }));
+    const overlay = h('div', { class: 'overlay' },
+      h('div', { class: 'card narrow' },
+        h('header', {}, h('h2', { text: 'Page sections' }), h('button', { class: 'x', text: '×', onclick: close })),
+        h('div', { class: 'scroll' }, list)));
+    UI.root.append(overlay);
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = DSX;
+})(globalThis);
