@@ -203,10 +203,13 @@
     const found = [];
     const seen = new Set();
     const isOwn = (n) => DSX.uiHost && DSX.uiHost.contains(n);
-    const add = (url, name, source) => {
+    const add = (url, name, source, element) => {
       if (!url || seen.has(url)) return;
       seen.add(url);
-      found.push({ id: url, url, name: DSX.sanitizeFilename(name, 'file-' + (found.length + 1)), mime: guessMime(name) || guessMime(url), size: 0, source });
+      const message = element && element.closest ? element.closest('[data-message-id], [data-message-author-role], user-query, model-response, message-content, article') : null;
+      const messageId = message && (message.getAttribute('data-message-id') || message.getAttribute('data-id') || message.id) || null;
+      const messageRole = message && message.getAttribute('data-message-author-role') || null;
+      found.push({ id: url, url, name: DSX.sanitizeFilename(name, 'file-' + (found.length + 1)), mime: guessMime(name) || guessMime(url), size: 0, source, messageId, messageIds: messageId ? [messageId] : [], messageRole });
     };
 
     root.querySelectorAll('a[href]').forEach((a) => {
@@ -217,7 +220,7 @@
       const isFile = a.hasAttribute('download') || FILE_EXT.test(href) || /(oaiusercontent|googleusercontent)\.com/.test(href);
       if (!isFile) return;
       const fromUrl = decodeURIComponent((new URL(href).pathname.split('/').pop() || '').slice(0, 120));
-      add(href, a.getAttribute('download') || fromUrl || (a.textContent || '').trim(), 'dom');
+      add(href, a.getAttribute('download') || fromUrl || (a.textContent || '').trim(), 'dom', a);
     });
 
     root.querySelectorAll('img[src]').forEach((img) => {
@@ -229,7 +232,7 @@
       if (/avatar|profile|favicon|emoji/i.test(`${img.alt} ${img.className} ${src}`)) return;
       const fromUrl = decodeURIComponent((new URL(src, location.href).pathname.split('/').pop() || ''));
       const base = (img.alt || '').trim() || fromUrl || 'image';
-      add(src, FILE_EXT.test(base) ? base : base.slice(0, 60) + '.png', 'dom');
+      add(src, FILE_EXT.test(base) ? base : base.slice(0, 60) + '.png', 'dom', img);
     });
     return found;
   };
