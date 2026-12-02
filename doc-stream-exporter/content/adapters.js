@@ -62,8 +62,14 @@
       const prev = byKey.get(key);
       if (prev) {
         if (a.source === 'upload') { prev.name = a.name; prev.mime = a.mime || prev.mime; prev.size = a.size || prev.size; }
+        const related = a.messageId || (Array.isArray(a.messageIds) && a.messageIds[0]);
+        if (related) {
+          prev.messageIds = prev.messageIds || (prev.messageId ? [prev.messageId] : []);
+          if (!prev.messageIds.includes(related)) prev.messageIds.push(related);
+        }
         return;
       }
+      if (a.messageId) a.messageIds = [a.messageId];
       byKey.set(key, a);
       attachments.push(a);
     };
@@ -104,7 +110,16 @@
         addAtt({ id: 'sandbox' + path, name: path.split('/').pop() || 'file', mime: '', size: 0, source: 'sandbox', sandboxPath: path, messageId: m.id });
       }
       const label = role === 'user' ? 'You' : role === 'assistant' ? 'ChatGPT' : 'Tool';
-      segments.push({ text: `${label}:\n\n${text}`, role });
+      const createdAt = m.create_time || m.created_at || m.timestamp || null;
+      segments.push({
+        id: m.id || node.id || `message-${segments.length + 1}`,
+        messageId: m.id || node.id || null,
+        parentId: node.parent || null,
+        timestamp: createdAt,
+        createdAt,
+        role,
+        text: `${label}:\n\n${"function () { [native code] }"}`
+      });
     });
     return { segments, attachments, title: (json && json.title) || '' };
   }
