@@ -3,13 +3,23 @@ const assert = require('node:assert');
 
 // ---- stubs for the service-worker environment ----
 const store = {};
+let toolbarClickHandler = null;
+const toolbarMessages = [];
 globalThis.chrome = {
+  action: { onClicked: { addListener(fn) { toolbarClickHandler = fn; } } },
+  tabs: { sendMessage(tabId, message) { toolbarMessages.push({ tabId, message }); return Promise.resolve({ ok: true }); } },
   storage: { local: { get: async (k) => ({ [k]: store[k] }), set: async (o) => Object.assign(store, o) } },
   identity: { getRedirectURL: () => 'https://x.chromiumapp.org/', launchWebAuthFlow: async () => '' },
   runtime: { onConnect: { addListener() {} }, onMessage: { addListener() {} }, openOptionsPage() {} }
 };
 const DSX = require('../shared.js');
 const bg = require('../background.js');
+
+test('Chrome toolbar action sends the panel-toggle message to the active tab', async () => {
+  assert.equal(typeof toolbarClickHandler, 'function');
+  await toolbarClickHandler({ id: 42 });
+  assert.deepEqual(toolbarMessages, [{ tabId: 42, message: { type: 'dsx:toggle-panel' } }]);
+});
 
 function mockFetch(routes) {
   const calls = [];
