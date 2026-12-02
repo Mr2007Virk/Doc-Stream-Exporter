@@ -49,7 +49,7 @@
         const conv = await adapter.fetchConversation();
         segments = conv.segments.map((s, i) => Object.assign({}, s, { id: s.id || s.messageId || i + 1, order: i + 1 }));
         attachments = conv.attachments || [];
-        capture = { complete: true, reason: 'api_response', segmentCount: segments.length, attachmentCount: attachments.length, warnings: [] };
+        capture = { complete: null, reason: 'api_active_path', segmentCount: segments.length, attachmentCount: attachments.length, missingMessageIdCount: segments.filter((s) => !s.messageId).length, missingTimestampCount: segments.filter((s) => !s.timestamp).length, warnings: ['The API parser follows the active message path; alternate conversation branches may not be included.'].concat(segments.some((s) => !s.timestamp) ? ['Some messages have no source timestamp; captured order is retained.'] : []) };
       } else {
         const root = document.querySelector('main') || document.body;
         const scan = await DSX.scanner.deepScan(root, {
