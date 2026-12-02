@@ -111,7 +111,7 @@
         capture: metadata.capture || null,
         attachmentCount: Number(metadata.attachmentCount) || 0,
         attachments: Array.isArray(metadata.attachments) ? metadata.attachments.map((a) => ({
-          id: a.id || null, name: a.name || null, mime: a.mime || null, size: Number(a.size) || 0,
+          id: a.source === 'dom' ? null : a.id || null, name: a.name || null, mime: a.mime || null, size: Number(a.size) || 0,
           source: a.source || null, messageId: a.messageId || null,
           messageIds: Array.isArray(a.messageIds) ? a.messageIds.slice() : [],
           messageRef: a.messageRef || null,
