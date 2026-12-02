@@ -158,12 +158,15 @@
       segments.push({ id: 1, order: 1, text: (root.innerText || '').trim() });
       warnings.push('No structured message sections were detected; captured visible page text as a fallback.');
     }
+    const unlinkedAttachmentCount = attachments.filter((a) => !(a.messageRef || (a.messageRefs && a.messageRefs.length) || (a.messageIds && a.messageIds.length))).length;
+    if (unlinkedAttachmentCount) warnings.push(unlinkedAttachmentCount + ' attachment(s) could not be linked to a specific message.');
     const capture = {
       complete: reachedEnd && !stalledBeforeEnd && !limitReached,
       reason: reachedEnd ? 'reached_end' : stalledBeforeEnd ? 'scroll_stalled' : 'scan_limit',
       steps,
       segmentCount: segments.length,
       attachmentCount: attachments.length,
+      unlinkedAttachmentCount,
       warnings
     };
     return { segments, attachments, capture };
