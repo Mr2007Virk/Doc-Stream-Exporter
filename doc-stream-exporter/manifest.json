@@ -31,6 +31,7 @@
         "shared.js",
         "content/scanner.js",
         "content/adapters.js",
+        "content/archive.js",
         "content/exporter.js",
         "content/ui.js",
         "content/dialog.js",
