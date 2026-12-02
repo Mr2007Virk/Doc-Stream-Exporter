@@ -118,7 +118,7 @@
         timestamp: createdAt,
         createdAt,
         role,
-        text: `${label}:\n\n${"function () { [native code] }"}`
+        text: label + ':\n\n' + text
       });
     });
     return { segments, attachments, title: (json && json.title) || '' };
