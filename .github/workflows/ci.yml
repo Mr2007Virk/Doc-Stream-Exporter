@@ -28,14 +28,14 @@ jobs:
       - name: Install development dependencies
         run: npm ci
 
-      - name: Apply non-breaking dependency security fixes
-        run: |
-          npm audit fix
-          npm audit --audit-level=high
-          node -e "process.stdout.write('LOCKFILE_BASE64=' + require('fs').readFileSync('package-lock.json').toString('base64') + '\\n')"
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
 
       - name: Check JavaScript syntax
         run: npm run check
 
       - name: Run tests
         run: npm test
+
+      - name: Build installation package
+        run: npm run pack
