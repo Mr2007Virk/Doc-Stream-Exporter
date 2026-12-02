@@ -86,4 +86,11 @@
     whole: exportWholeThread,
     archive: buildArchiveReview
   });
+
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg && msg.type === 'dsx:toggle-panel') {
+      const visible = DSX.ui.togglePanel();
+      sendResponse({ ok: true, visible });
+    }
+  });
 })(globalThis);
