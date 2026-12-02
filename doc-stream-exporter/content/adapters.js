@@ -67,10 +67,15 @@
           prev.messageIds = prev.messageIds || (prev.messageId ? [prev.messageId] : []);
           if (!prev.messageIds.includes(related)) prev.messageIds.push(related);
         }
+        if (a.messageRef) {
+          prev.messageRefs = prev.messageRefs || (prev.messageRef ? [prev.messageRef] : []);
+          if (!prev.messageRefs.includes(a.messageRef)) prev.messageRefs.push(a.messageRef);
+        }
         return;
       }
       if (a.messageId) a.messageIds = [a.messageId];
       if (a.messageId && !a.messageRef) a.messageRef = 'id:' + a.messageId;
+      if (a.messageRef) a.messageRefs = [a.messageRef];
       byKey.set(key, a);
       attachments.push(a);
     };
