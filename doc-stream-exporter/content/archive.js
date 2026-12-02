@@ -72,7 +72,10 @@
       const priority = getPriority(text);
       projectArchive.push({
         sectionRef: sourceRef,
-        order: index + 1,
+        messageId: segment.messageId || null,
+        parentId: segment.parentId || null,
+        messageRef: segment.messageRef || null,
+        order: segment.order || index + 1,
         date: segment.date || segment.createdAt || segment.timestamp || null,
         speaker: getSpeaker(raw),
         priority: priority.priority,
@@ -86,7 +89,9 @@
         findKnowledge(raw.replace(/^(You|User):\s*/i, '')).forEach((item) => {
           personalKnowledge.push({
             sectionRef: sourceRef,
-            order: index + 1,
+            messageId: segment.messageId || null,
+            messageRef: segment.messageRef || null,
+            order: segment.order || index + 1,
             date: segment.date || segment.createdAt || segment.timestamp || null,
             type: item.type,
             statement: item.statement,
@@ -102,7 +107,9 @@
         title: cleanText(metadata.title) || 'Untitled conversation',
         sourceUrl: metadata.sourceUrl || null,
         capturedAt: metadata.capturedAt || new Date().toISOString(),
-        projectLabel: cleanText(metadata.projectLabel) || null
+        projectLabel: cleanText(metadata.projectLabel) || null,
+        capture: metadata.capture || null,
+        attachmentCount: Number(metadata.attachmentCount) || 0
       },
       projectArchive: {
         description: 'Conversation sections ranked for project-archive review.',
