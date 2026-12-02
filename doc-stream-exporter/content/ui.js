@@ -122,6 +122,7 @@
       adapter && adapter.fetchConversation
         ? h('button', { class: 'btn primary', text: 'Export full conversation', onclick: handlers.api })
         : h('button', { class: 'btn primary', text: 'Export whole thread', onclick: handlers.whole }),
+      h('button', { class: 'btn', text: 'Build archive review', onclick: handlers.archive }),
       h('button', { class: 'btn small', text: 'Settings', onclick: () => DSX.exporter.openSettings() }),
       h('div', { class: 'hint', text: adapter && adapter.fetchConversation ? 'Reads the conversation and its files directly.' : 'Scrolls the thread top to bottom and collects text and files.' })
     );
