@@ -63,7 +63,8 @@
         title: pageTitle(),
         sourceUrl: location.href,
         capture,
-        attachmentCount: attachments.length
+        attachmentCount: attachments.length,
+        attachments
       });
       prog.close();
       DSX.archive.openReview(result);
