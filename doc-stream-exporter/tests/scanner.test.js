@@ -1,0 +1,50 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { JSDOM } = require('jsdom');
+
+global.DSX = {};
+const scanner = require('../content/scanner.js');
+
+test('DOM extraction preserves message ID, role and available timestamp', () => {
+  const dom = new JSDOM('<main><div data-message-author-role="user" data-message-id="gem-1" data-message-created-at="2026-11-30T10:00:00Z">A useful user message</div></main>');
+  const root = dom.window.document.querySelector('main');
+  const segments = scanner.scanner.extractSegments(root);
+
+  assert.equal(segments.length, 1);
+  assert.equal(segments[0].id, 'gem-1');
+  assert.equal(segments[0].messageId, 'gem-1');
+  assert.equal(segments[0].messageRef, 'id:gem-1');
+  assert.equal(segments[0].timestamp, '2026-11-30T10:00:00Z');
+  assert.equal(segments[0].role, 'user');
+  dom.window.close();
+});
+
+test('deep scan explicitly reports when it stalls before reaching the end', async () => {
+  const previousDocument = global.document;
+  const previousGetComputedStyle = global.getComputedStyle;
+  const scroller = {
+    parentElement: null,
+    scrollHeight: 2000,
+    clientHeight: 100,
+    get scrollTop() { return 0; },
+    set scrollTop(_) {}
+  };
+  global.document = { documentElement: {}, scrollingElement: scroller };
+  global.getComputedStyle = () => ({ overflowY: 'auto' });
+  const root = {
+    parentElement: scroller,
+    innerText: 'Visible fallback content',
+    querySelectorAll: () => []
+  };
+
+  try {
+    const result = await scanner.scanner.deepScan(root);
+    assert.equal(result.capture.complete, false);
+    assert.equal(result.capture.reason, 'scroll_stalled');
+    assert.ok(result.capture.warnings.some((warning) => warning.includes('before the bottom')));
+    assert.equal(result.segments.length, 1);
+  } finally {
+    global.document = previousDocument;
+    global.getComputedStyle = previousGetComputedStyle;
+  }
+});
