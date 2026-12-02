@@ -35,6 +35,7 @@
         "content/exporter.js",
         "content/ui.js",
         "content/dialog.js",
+        "content/archive-ui.js",
         "content/main.js"
       ],
       "run_at": "document_idle",
