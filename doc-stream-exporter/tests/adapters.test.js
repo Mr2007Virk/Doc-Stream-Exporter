@@ -38,7 +38,8 @@ test('ChatGPT parser preserves message IDs, parent links, timestamps and order',
   assert.equal(parsed.segments[0].messageId, 'message-user-1');
   assert.equal(parsed.segments[0].parentId, null);
   assert.equal(parsed.segments[0].timestamp, 1796121000);
-  assert.equal(parsed.segments[1].parentId, 'user-node');
+  assert.equal(parsed.segments[1].parentNodeId, 'user-node');
+  assert.equal(parsed.segments[1].parentId, 'message-user-1');
   assert.equal(parsed.segments[1].order, undefined);
   assert.equal(parsed.attachments[0].messageId, 'message-user-1');
   assert.deepEqual(parsed.attachments[0].messageIds, ['message-user-1']);
