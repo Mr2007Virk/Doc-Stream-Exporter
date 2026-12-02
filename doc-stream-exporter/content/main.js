@@ -16,7 +16,7 @@
         onProgress: (p) => prog.update(null, `${p.segments} sections, ${p.attachments} files found…`)
       });
       prog.close();
-      DSX.ui.openExport({ segments: res.segments, attachments: res.attachments, title: pageTitle(), sourceUrl: location.href });
+      DSX.ui.openExport({ segments: res.segments, attachments: res.attachments, capture: res.capture, title: pageTitle(), sourceUrl: location.href });
     } catch (e) {
       prog.close();
       DSX.ui.toast('Scan failed: ' + e.message, 6000);
@@ -29,8 +29,8 @@
     try {
       const conv = await adapter.fetchConversation();
       prog.close();
-      const segments = conv.segments.map((s, i) => ({ id: i + 1, text: s.text }));
-      DSX.ui.openExport({ segments, attachments: conv.attachments, title: conv.title || pageTitle(), sourceUrl: location.href });
+      const segments = conv.segments.map((s, i) => Object.assign({}, s, { id: s.id || s.messageId || i + 1, order: i + 1 }));
+      DSX.ui.openExport({ segments, attachments: conv.attachments, capture: { complete: true, reason: 'api_response', segmentCount: segments.length, attachmentCount: conv.attachments.length, warnings: [] }, title: conv.title || pageTitle(), sourceUrl: location.href });
     } catch (e) {
       prog.close();
       DSX.ui.toast(e.message + ' Falling back to scanning the page.', 6000);
@@ -43,19 +43,27 @@
     try {
       const adapter = DSX.getAdapter();
       let segments;
+      let capture = null;
+      let attachments = [];
       if (adapter && adapter.fetchConversation) {
         const conv = await adapter.fetchConversation();
-        segments = conv.segments.map((s, i) => ({ id: i + 1, text: s.text, date: s.date || s.createdAt || null }));
+        segments = conv.segments.map((s, i) => Object.assign({}, s, { id: s.id || s.messageId || i + 1, order: i + 1 }));
+        attachments = conv.attachments || [];
+        capture = { complete: true, reason: 'api_response', segmentCount: segments.length, attachmentCount: attachments.length, warnings: [] };
       } else {
         const root = document.querySelector('main') || document.body;
         const scan = await DSX.scanner.deepScan(root, {
           onStep: (r) => DSX.discoverDomAttachments(r)
         });
         segments = scan.segments;
+        attachments = scan.attachments || [];
+        capture = scan.capture || null;
       }
       const result = DSX.archive.analyze(segments, {
         title: pageTitle(),
-        sourceUrl: location.href
+        sourceUrl: location.href,
+        capture,
+        attachmentCount: attachments.length
       });
       prog.close();
       DSX.archive.openReview(result);
