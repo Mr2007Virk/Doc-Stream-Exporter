@@ -153,6 +153,7 @@
       panel.style.bottom = 'auto';
     });
     header.addEventListener('pointerup', () => { drag = null; });
+    panel.style.display = 'none'; // Opened on demand from the Chrome toolbar action.
     UI.root.append(panel);
     UI.panel = panel;
   };
