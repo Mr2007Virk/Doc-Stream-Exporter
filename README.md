@@ -1,21 +1,25 @@
 # Doc Stream Exporter
 
-A browser extension project for exporting supported AI chat conversations.
+A Chrome extension for exporting supported AI chat conversations and their attached files.
 
-## Project layout
+## Choose what you need
 
-- `doc-stream-exporter/` — main project source, including the extension files and development resources.
-- `Doc-Stream-Exporter-v2.0.0-chrome-install/` — a separate Chrome-loadable copy of the v2.0.0 extension.
+This repository intentionally keeps two separate folders for two different audiences:
 
-## Important
+- **[Full source project](doc-stream-exporter/)** — the complete project for developers and anyone who wants to inspect how the extension works. Includes source files, development resources, scripts, and tests.
+- **[Chrome installation folder](Doc-Stream-Exporter-v2.0.0-chrome-install/)** — a clean, ready-to-load copy for people who simply want to use the extension.
 
-The repository currently contains two copies of the extension in separate folders. The Chrome-install folder is intended for loading into Chrome; the main project folder contains the source and development files.
+These folders are intentionally separate. The source project is for inspection and development; the installation folder is for direct use. Neither folder is a temporary copy waiting to be consolidated.
 
-For Chrome installation, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the folder that directly contains `manifest.json`.
+## Install in Chrome
 
-The repository layout is being consolidated. Until then, use the folders above rather than selecting the repository root in Chrome.
+1. Open `chrome://extensions`.
+2. Turn on **Developer mode**.
+3. Select **Load unpacked**.
+4. Choose `Doc-Stream-Exporter-v2.0.0-chrome-install/` (the folder that directly contains `manifest.json`).
+
+Do not select the repository root.
 
 ## Development
 
-Open `doc-stream-exporter/` for the project README, package configuration, scripts, tests, and extension source.
-
+For setup, configuration, feature details, and development commands, open the [full source project README](doc-stream-exporter/README.md).
