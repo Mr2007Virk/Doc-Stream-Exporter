@@ -30,7 +30,7 @@
       const conv = await adapter.fetchConversation();
       prog.close();
       const segments = conv.segments.map((s, i) => Object.assign({}, s, { id: s.id || s.messageId || i + 1, order: i + 1 }));
-      DSX.ui.openExport({ segments, attachments: conv.attachments, capture: { complete: true, reason: 'api_response', segmentCount: segments.length, attachmentCount: conv.attachments.length, warnings: [] }, title: conv.title || pageTitle(), sourceUrl: location.href });
+      DSX.ui.openExport({ segments, attachments: conv.attachments, capture: { complete: null, reason: 'api_active_path', segmentCount: segments.length, attachmentCount: conv.attachments.length, warnings: ['The API parser follows the active message path; alternate conversation branches may not be included.'] }, title: conv.title || pageTitle(), sourceUrl: location.href });
     } catch (e) {
       prog.close();
       DSX.ui.toast(e.message + ' Falling back to scanning the page.', 6000);
