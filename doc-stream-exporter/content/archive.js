@@ -10,8 +10,8 @@
   ];
 
   const KNOWLEDGE_RULES = [
-    { type: 'preference', pattern: /\b(i prefer|i like|i dislike|i hate|i want|i don't want|i do not want)\b/i },
-    { type: 'constraint', pattern: /\b(don't|do not|never|must not|avoid|only|without)\b/i },
+    { type: 'constraint', pattern: /\b(i don't want|i do not want|don't|do not|never|must not|avoid|only|without)\b/i },
+    { type: 'preference', pattern: /\b(i prefer|i like|i dislike|i hate|i want)\b/i },
     { type: 'goal', pattern: /\b(my goal|i aim to|i am trying to|i want to achieve)\b/i },
     { type: 'decision', pattern: /\b(i decided|we decided|i chose|we chose|i approved|i agreed)\b/i },
     { type: 'personal_context', pattern: /\b(i am|i'm|i study|i work|i use|i have|remember that)\b/i }
