@@ -120,6 +120,7 @@
       segments.push({
         id: m.id || node.id || `message-${segments.length + 1}`,
         messageId: m.id || node.id || null,
+        messageRef: 'id:' + (m.id || node.id || ('message-' + (segments.length + 1))),
         parentId: node.parent || null,
         timestamp: createdAt,
         createdAt,
