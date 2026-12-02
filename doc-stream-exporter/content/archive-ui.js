@@ -35,7 +35,12 @@
       status.textContent = chosen.size + ' project sections and ' + knowledgeChosen.size + ' personal-knowledge candidates selected.';
     };
     updateStatus();
-    body.append(h('div', { class: 'warn', text: 'These are heuristic suggestions, not verified facts. Review each item. Nothing is deleted or uploaded.' }), projectGroup, knowledgeGroup);
+    body.append(h('div', { class: 'warn', text: 'These are heuristic suggestions, not verified facts. Review each item. Nothing is deleted or uploaded.' }));
+    const captureWarnings = result.metadata && result.metadata.capture && result.metadata.capture.warnings;
+    if (Array.isArray(captureWarnings) && captureWarnings.length) {
+      body.append(h('div', { class: 'warn', text: 'Capture warnings: ' + captureWarnings.join(' ') }));
+    }
+    body.append(projectGroup, knowledgeGroup);
     const exportBtn = h('button', { class: 'btn primary', text: 'Download reviewed archive', onclick: () => {
       const output = JSON.parse(JSON.stringify(result));
       output.projectArchive.items = output.projectArchive.items.filter((x) => chosen.has('p:' + x.sectionRef));
