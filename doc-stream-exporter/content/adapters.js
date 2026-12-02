@@ -59,6 +59,7 @@
     const byKey = new Map();
     const addAtt = (a) => {
       const key = a.source === 'sandbox' ? 'sandbox:' + a.sandboxPath : a.id;
+      if (a.messageId && !a.messageRef) a.messageRef = 'id:' + a.messageId;
       const prev = byKey.get(key);
       if (prev) {
         if (a.source === 'upload') { prev.name = a.name; prev.mime = a.mime || prev.mime; prev.size = a.size || prev.size; }
@@ -74,7 +75,6 @@
         return;
       }
       if (a.messageId) a.messageIds = [a.messageId];
-      if (a.messageId && !a.messageRef) a.messageRef = 'id:' + a.messageId;
       if (a.messageRef) a.messageRefs = [a.messageRef];
       byKey.set(key, a);
       attachments.push(a);
