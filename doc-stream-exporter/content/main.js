@@ -88,7 +88,7 @@
     archive: buildArchiveReview
   });
 
-  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (g.chrome && chrome.runtime && chrome.runtime.onMessage && chrome.runtime.onMessage.addListener) chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg && msg.type === 'dsx:toggle-panel') {
       const visible = DSX.ui.togglePanel();
       sendResponse({ ok: true, visible });
