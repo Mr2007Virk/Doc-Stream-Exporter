@@ -389,7 +389,7 @@ function handleAuthPort(port) {
   });
 }
 
-chrome.action.onClicked.addListener((tab) => {
+if (chrome.action && chrome.action.onClicked) chrome.action.onClicked.addListener((tab) => {
   if (!tab || !tab.id) return;
   chrome.tabs.sendMessage(tab.id, { type: 'dsx:toggle-panel' }).catch(() => {
     // The active tab is not a supported page or the content script is not ready.
