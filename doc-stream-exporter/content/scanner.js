@@ -48,7 +48,7 @@
       const timestamp = node.getAttribute('data-message-created-at') || node.getAttribute('data-timestamp') || (timeNode && timeNode.getAttribute('datetime')) || null;
       const role = node.getAttribute('data-message-author-role') || (who === 'You' ? 'user' : who === 'ChatGPT' || who === 'Gemini' ? 'assistant' : null);
       const text = who ? who + ':\n\n' + raw : raw;
-      out.push({ key, id: messageId || key, messageId, timestamp, createdAt: timestamp, role, text });
+      out.push({ key, id: messageId || key, messageId, messageRef: key, timestamp, createdAt: timestamp, role, text });
     });
     return out;
   };
@@ -107,6 +107,10 @@
               previous.messageIds = previous.messageIds || (previous.messageId ? [previous.messageId] : []);
               if (!previous.messageIds.includes(related)) previous.messageIds.push(related);
             }
+            (a.messageRefs || (a.messageRef ? [a.messageRef] : [])).forEach((ref) => {
+              previous.messageRefs = previous.messageRefs || (previous.messageRef ? [previous.messageRef] : []);
+              if (!previous.messageRefs.includes(ref)) previous.messageRefs.push(ref);
+            });
           }
         });
       }
