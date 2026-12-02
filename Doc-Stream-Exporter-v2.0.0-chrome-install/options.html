@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Doc Stream Exporter – Settings</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.55 system-ui, sans-serif; max-width: 720px; margin: 32px auto; padding: 0 20px; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  h2 { font-size: 16px; margin-top: 32px; }
+  label { display: block; margin: 14px 0 4px; font-weight: 600; }
+  input[type=text], input[type=number] { width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; }
+  code { background: rgba(127,127,127,.18); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+  button { font: inherit; padding: 7px 14px; cursor: pointer; }
+  .hint { opacity: .75; font-size: 13px; margin: 4px 0 0; }
+  .row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+  .row span { flex: 1; }
+  #status { margin-left: 10px; opacity: .8; }
+</style>
+</head>
+<body>
+<h1>Doc Stream Exporter</h1>
+<p class="hint">Settings are stored only in this browser profile. See README.md for the one-time setup of each service.</p>
+
+<h2>Google Drive / Docs</h2>
+<label for="gid">OAuth Client ID (type: Web application)</label>
+<input id="gid" type="text" placeholder="1234567890-abc.apps.googleusercontent.com" autocomplete="off">
+<p class="hint">Add this exact URI as an <em>Authorized redirect URI</em> in Google Cloud Console:</p>
+<p><code id="redirect"></code></p>
+
+<h2>GitHub</h2>
+<label for="ghid">OAuth App Client ID (Device Flow enabled)</label>
+<input id="ghid" type="text" placeholder="Iv1.0123456789abcdef" autocomplete="off">
+<p class="hint">No client secret is needed or stored.</p>
+
+<h2>Defaults</h2>
+<label for="part">Characters per part when splitting into parts</label>
+<input id="part" type="number" min="1000" step="1000" value="25000">
+
+<p><button id="save">Save settings</button><span id="status"></span></p>
+
+<h2>Connected accounts</h2>
+<div id="accounts"><p class="hint">Loading…</p></div>
+
+<script src="options.js"></script>
+</body>
+</html>

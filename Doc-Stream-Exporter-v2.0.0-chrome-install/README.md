@@ -1,0 +1,72 @@
+# Doc Stream Exporter (v2)
+
+Chrome extension (Manifest V3) that exports a ChatGPT or Gemini conversation, and the files attached to it.
+
+**What it does**
+
+- Reads the conversation: on ChatGPT through its own API (full history, no scrolling); on Gemini, and as a fallback, by scrolling the page.
+- Finds attached files (uploads, images, code-interpreter outputs) and lets you tick which ones to include.
+- Output as **one combined document**, or split into numbered parts. Attached files can be saved as files, written into the document as text, or both.
+- Saves to:
+  - **This computer**: one `.txt`, or one `.zip` when files are included (a single download instead of many).
+  - **Google Drive**: a Drive folder; the combined document becomes a real **Google Doc** (created with the Docs API). Private or "anyone with the link".
+  - **GitHub**: one commit into a new or existing repo (private/public, branch, subfolder).
+- Multiple accounts per service; you pick the account in the export window.
+
+## Install
+
+1. `chrome://extensions` → enable **Developer mode** → **Load unpacked** → select this folder.
+2. Open the extension's **Settings** (details → Extension options). Note the redirect URI shown there.
+3. Reload any open ChatGPT/Gemini tabs.
+
+Local export works immediately. Google and GitHub need one-time setup, because each needs its own OAuth app (this extension ships no shared credentials):
+
+### Google Drive / Docs
+
+1. [Google Cloud Console](https://console.cloud.google.com) → new project.
+2. **APIs & Services → Library**: enable **Google Drive API** and **Google Docs API**.
+3. **OAuth consent screen**: External, add your Google address under *Test users*.
+4. **Credentials → Create credentials → OAuth client ID → Web application**.
+   Add the redirect URI from the extension Settings page (`https://<extension-id>.chromiumapp.org/`) under *Authorized redirect URIs*.
+5. Paste the Client ID into the extension Settings.
+
+Scopes requested: `drive.file` (only files this extension creates) and `userinfo.email`.
+The extension ID changes if you load the folder from a different path. If it does, update the redirect URI.
+
+### GitHub
+
+1. GitHub → Settings → Developer settings → **OAuth Apps → New OAuth App** (any homepage/callback URL).
+2. Tick **Enable Device Flow**. Copy the **Client ID** into Settings (no secret needed).
+3. In the export window choose GitHub → **Connect**; enter the shown code at github.com/login/device.
+   Requested scope: `repo`.
+
+## Use
+
+Click the floating panel on ChatGPT/Gemini:
+
+- **Export full conversation** (ChatGPT) or **Export whole thread** (Gemini): everything in one go.
+- **Target an area…**: hover and click any region (↑/↓ widen or narrow, Esc cancels).
+- **Browse page sections…**: pick from detected content areas.
+
+Then in the dialog: choose sections and files, output format, destination, **Export**.
+
+## Known limits (read these)
+
+- ChatGPT's conversation and file endpoints are **unofficial** and can change. If "Find files" or a download fails, the failure is listed per file and the rest still exports.
+- **Gemini has no conversation API**, so files are found from the page itself (links and images in messages). Files shown only as name chips with no URL cannot be fetched.
+- Google access tokens last about 1 hour. The extension re-authorises silently, or opens the Google sign-in again.
+- Tokens are stored in `chrome.storage.local` for this browser profile. Use **Disconnect** in Settings to remove them.
+- Attachments larger than 40 MB are skipped for Drive/GitHub uploads (the local ZIP has no such cap, but memory use grows with size).
+- A Google Doc holds roughly 1M characters; longer exports are split into several Docs automatically.
+- To support more sites, add their URLs to `host_permissions` and `content_scripts.matches` in `manifest.json`.
+
+## Development
+
+```
+npm install        # only needed for the jsdom UI test
+npm run check      # syntax check every script
+npm test           # unit tests + UI smoke test
+npm run pack       # dist/doc-stream-exporter.zip
+```
+
+Layout: `shared.js` (text, ZIP, document assembly; used by both worlds) · `background.js` (auth, Drive/Docs, GitHub) · `content/` (scanner, adapters, exporter, UI) · `options.*` (settings).
