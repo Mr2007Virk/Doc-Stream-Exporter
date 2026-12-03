@@ -197,6 +197,22 @@
     UI.root.append(overlay);
   };
 
+  /* ---------- completed project collection ---------- */
+  UI.projectResult = function (summary, onDownload) {
+    const overlay = h('div', { class: 'overlay' });
+    const close = () => overlay.remove();
+    const card = h('div', { class: 'card narrow' },
+      h('header', {}, h('h2', { text: 'Project collection ready' }), h('button', { class: 'x', text: '×', onclick: close })),
+      h('div', { class: 'scroll' },
+        h('p', { class: 'hint', text: summary }),
+        h('p', { class: 'hint', text: 'Review the collection report inside the ZIP. Conversations that could not be opened or scanned are listed as failed; inaccessible attachments are listed with their errors.' })),
+      h('footer', {},
+        h('button', { class: 'btn', text: 'Close', onclick: close }),
+        h('button', { class: 'btn primary', text: 'Download project archive', onclick: () => { onDownload(); close(); } })));
+    overlay.append(card);
+    UI.root.append(overlay);
+  };
+
   /* ---------- target picker ---------- */
   UI.startTarget = function (onPick) {
     UI.stopTarget();
