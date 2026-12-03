@@ -731,3 +731,12 @@ Further queue review found that `failCurrent()`, `finish()`, and `cancel()` muta
 - `9f67b5e51e2c35e0676502e8a7a05f67fc039478` syncs the source into the install package.
 - `c1f9d53c8ff453b6d2ad1078acc5c0466ef862ed` adds failure-injection coverage for a rejected storage write during `failCurrent()`.
 - These changes require CI confirmation. Keep the queue paused on uncertain persistence; do not advance or silently mark data complete.
+
+
+---
+
+## 28. ZIP round-trip test added (2026-12-03)
+
+- `b748dffa203b4cd04a1e10f2ce69b37a98673f7f` adds a test-side structural reader that walks the central directory and local headers, checks offsets, UTF-8 filenames, store method, compressed/uncompressed lengths, CRC32, and exact payload bytes for text, Unicode nested paths, and an empty attachment.
+- This improves ZIP validation beyond checking only record signatures. It is still a test-side reader, not an independent third-party unzip implementation.
+- CI for this test commit is pending.
