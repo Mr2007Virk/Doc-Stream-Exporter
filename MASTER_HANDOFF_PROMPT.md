@@ -785,3 +785,24 @@ A scanner review identified a live-layout risk: `scanPage()` passes the `main` e
 - `1526250f24930f0d33091840deec9ac70fd380e2` adds a regression test for a nested history scroller.
 - `7f2886b6b66ecc65ca369651ee16f81f97fede21` syncs scanner.js into the install folder.
 - Live ChatGPT and Gemini scroller markup still requires browser validation; this test covers the nested-container case only.
+
+
+---
+
+## 33. Incomplete scans now pause the project queue (2026-12-03)
+
+A further end-to-end logic review found a serious false-completion path: `deepScan()` already reports whether it reached the bottom of a conversation, but project collection did not check `scan.capture.complete` before downloading attachments and calling `completeCurrent()`. A stalled or safety-limit scan could therefore be marked complete with only part of a long conversation.
+
+### Correction committed
+- `6d2b10336d0560015588c267bb02ceb3416f7194` adds a durable `paused` queue state with a reason and timestamp. It persists a next-state snapshot before changing in-memory state.
+- `652e143140af78ce507743afc7168e2f2a35a564` makes project collection stop when `scan.capture.complete !== true`. It does not mark the conversation complete, does not move the queue index, and does not proceed to later conversations.
+- `bb151cf8719a8544400f3b6d1ede98b37c7a7c54` adds tests for durable pause behavior and rejection of pause on a non-running queue.
+- `f03f7ba0ec1c8e0416c2735ef3cebf7e3677683e` syncs `project.js` to the checked-in install folder.
+- `cfc46ad51eac99b78a6a96fe2550c545828447fe` syncs `main.js` to the checked-in install folder.
+
+### Current limitation
+A paused queue is intentionally not auto-resumed. The user must inspect the affected conversation and start a fresh selection after addressing the scan issue. This prevents silent data loss but is not yet a polished pause/resume workflow. The partial scan is not currently saved as a resumable partial record.
+
+### CI status at handoff
+- Scanner nested-container change and install sync: run `47072540827` passed all eight steps.
+- The latest incomplete-scan pause commits and package sync require fresh CI confirmation. Do not claim them green until the newest head's workflow completes.
