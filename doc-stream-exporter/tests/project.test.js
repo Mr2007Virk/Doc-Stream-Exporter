@@ -405,3 +405,43 @@ test('failCurrent does not advance queue state when Chrome storage rejects the w
     project.setState = originalSet;
   }
 });
+
+
+test('pause records a durable reason without advancing or marking the current conversation complete', async () => {
+  const previousChrome = global.chrome;
+  const storage = {};
+  global.chrome = { storage: { local: {
+    async get(key) { return { [key]: storage[key] }; },
+    async set(value) { Object.assign(storage, value); },
+    async remove(key) { delete storage[key]; }
+  } } };
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const state = {
+    status: 'running', index: 0, errors: [],
+    conversations: [
+      { url: 'https://chatgpt.com/c/one', title: 'First', status: 'pending' },
+      { url: 'https://chatgpt.com/c/two', title: 'Second', status: 'pending' }
+    ]
+  };
+  try {
+    await project.setState(state);
+    await project.pause(state, 'Scanner did not confirm the end.');
+    const saved = await project.getState();
+    assert.equal(saved.status, 'paused');
+    assert.match(saved.pauseReason, /did not confirm/);
+    assert.equal(saved.index, 0);
+    assert.equal(saved.conversations[0].status, 'pending');
+    assert.equal(saved.conversations[1].status, 'pending');
+  } finally {
+    global.chrome = previousChrome;
+  }
+});
+
+test('pause refuses to change a non-running queue', async () => {
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  await assert.rejects(project.pause({ status: 'complete', index: 0, conversations: [] }, 'reason'), /running collection/i);
+});
