@@ -271,13 +271,35 @@
   };
 
   P.begin = async function (selection) {
-    const conversations = selection.conversations.map((item, index) => ({
-      id: item.id || item.url, url: item.url, title: item.title || 'Untitled conversation', exportOrder: index + 1,
-      status: 'pending', error: null
-    }));
+    if (!selection || !Array.isArray(selection.conversations) || !selection.conversations.length) {
+      throw new Error('Select at least one conversation before starting the collection.');
+    }
+    const seenUrls = new Set();
+    const conversations = selection.conversations.map((item, index) => {
+      if (!item || typeof item.url !== 'string' || !item.url.trim()) {
+        throw new Error('Every selected conversation must have a valid URL.');
+      }
+      let url;
+      try { url = new URL(item.url); } catch (_) { throw new Error('A selected conversation has an invalid URL.'); }
+      if (url.protocol !== 'https:' || url.username || url.password) {
+        throw new Error('Selected conversation URLs must use HTTPS and cannot contain credentials.');
+      }
+      const identity = url.origin + url.pathname;
+      if (seenUrls.has(identity)) {
+        throw new Error('The same conversation was selected more than once. Remove duplicates and retry.');
+      }
+      seenUrls.add(identity);
+      return {
+        id: item.id || identity, url: identity, title: item.title || 'Untitled conversation', exportOrder: index + 1,
+        status: 'pending', error: null
+      };
+    });
+    const format = selection.format || 'structured';
+    if (!['structured', 'combined'].includes(format)) throw new Error('Choose a supported archive format.');
+    // Validation completes before old records are cleared, so invalid input cannot destroy a prior archive.
     await P.clearRecords(conversations.map((item) => item.url));
     const state = {
-      version: 1, status: 'running', format: selection.format || 'structured',
+      version: 1, status: 'running', format,
       startedAt: new Date().toISOString(), conversations, index: 0, errors: []
     };
     await P.setState(state);
@@ -290,7 +312,9 @@
 
   P.completeCurrent = async function (state, record) {
     const current = P.current(state);
-    if (!current) throw new Error('There is no active conversation in this collection.');
+    if (!state || state.status !== 'running' || !current || current.status !== 'pending') {
+      throw new Error('There is no pending conversation in this collection to complete.');
+    }
     await P.saveRecord(Object.assign({}, record, { url: current.url, title: current.title, exportOrder: current.exportOrder }));
     current.status = 'complete';
     current.error = null;
@@ -301,7 +325,7 @@
 
   P.failCurrent = async function (state, error) {
     const current = P.current(state);
-    if (!current) return state;
+    if (!state || state.status !== 'running' || !current || current.status !== 'pending') return state;
     current.status = 'failed';
     current.error = String(error || 'Unknown capture error');
     state.errors.push({ url: current.url, title: current.title, error: current.error });
@@ -311,6 +335,9 @@
   };
 
   P.finish = async function (state) {
+    if (!state || state.status !== 'running' || state.index < state.conversations.length) {
+      throw new Error('The collection cannot finish while conversations remain pending.');
+    }
     state.status = 'complete';
     state.completedAt = new Date().toISOString();
     await P.setState(state);
