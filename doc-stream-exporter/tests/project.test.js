@@ -85,3 +85,50 @@ test('section discovery separates pinned, projects, recents and unclassified con
   assert.deepEqual(byName.Recents, ['Recent item']);
   assert.deepEqual(byName['Other / unclassified'], ['Unclassified item']);
 });
+
+
+test('project folders are discovered as separate controls, not conversation links', async () => {
+  const dom = new JSDOM(`
+    <aside>
+      <section>
+        <h2>Projects</h2>
+        <button aria-label="Project folder: Mega-doc-exporter"><svg><path d="M3 4h7l2 2h9v12H3z"></path></svg>Mega-doc-exporter</button>
+        <a href="/c/project-chat-1">A conversation in a project</a>
+      </section>
+    </aside>
+  `, { url: 'https://chatgpt.com/' });
+  global.document = dom.window.document;
+  global.location = dom.window.location;
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const groups = await project.discoverSections();
+  const projects = groups.find((group) => group.name === 'Projects');
+  assert.ok(projects);
+  assert.equal(projects.conversations.length, 1);
+  assert.equal(projects.folders.length, 1);
+  assert.match(projects.folders[0].title, /Mega-doc-exporter/);
+  assert.equal(projects.folders[0].kind, 'project-folder');
+});
+
+test('opening a discovered folder clicks its control and refreshes sidebar discovery', async () => {
+  const dom = new JSDOM(`
+    <aside>
+      <section><h2>Projects</h2>
+        <button aria-label="Project folder: Research">Research</button>
+      </section>
+    </aside>
+  `, { url: 'https://chatgpt.com/' });
+  global.document = dom.window.document;
+  global.location = dom.window.location;
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const groups = await project.discoverSections();
+  const folder = groups.find((group) => group.name === 'Projects').folders[0];
+  let clicked = false;
+  folder.element.addEventListener('click', () => { clicked = true; });
+  const refreshed = await project.openFolder(folder);
+  assert.equal(clicked, true);
+  assert.ok(Array.isArray(refreshed));
+});
