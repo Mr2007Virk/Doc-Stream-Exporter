@@ -26,114 +26,64 @@
     return true;
   }
 
-  P.discover = function () {
+  function sectionLabel(anchor, root) {
+    const explicit = [anchor.getAttribute('aria-label'), anchor.getAttribute('data-testid'), anchor.getAttribute('title')].filter(Boolean).join(' ').toLowerCase();
+    if (/pinned|pin-/.test(explicit)) return 'Pinned';
+    for (let node = anchor; node && node !== root; node = node.parentElement) {
+      const attrs = [node.getAttribute('aria-label'), node.getAttribute('data-testid'), node.getAttribute('data-section'), node.getAttribute('data-testid')].filter(Boolean).join(' ').toLowerCase();
+      const heading = node.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > [role="heading"], :scope > [data-testid*="heading"]');
+      const headingText = heading ? (heading.innerText || heading.textContent || '') : '';
+      const label = (attrs + ' ' + headingText).toLowerCase();
+      if (/pinned/.test(label)) return 'Pinned';
+      if (/recent/.test(label)) return 'Recents';
+      if (/project/.test(label)) return 'Projects';
+    }
+    // Fallback: inspect nearby preceding section headings without treating the whole sidebar as one group.
+    let sibling = anchor;
+    while (sibling && sibling !== root) {
+      sibling = sibling.previousElementSibling;
+      if (!sibling) break;
+      const text = (sibling.innerText || sibling.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+      if (text && text.length < 80) {
+        if (/^pinned\\b/.test(text)) return 'Pinned';
+        if (/^projects\\b/.test(text)) return 'Projects';
+        if (/^recents?\\b/.test(text)) return 'Recents';
+      }
+    }
+    return 'Other / unclassified';
+  }
+
+  P.discoverSections = function () {
     const roots = Array.from(document.querySelectorAll('nav, aside, [role="navigation"], [data-testid*="sidebar"], [class*="sidebar"], [class*="Sidebar"]'));
     const rootSet = new Set();
     roots.forEach((root) => {
       if (root.closest('#dsx-host')) return;
       if (!Array.from(rootSet).some((existing) => existing.contains(root))) rootSet.add(root);
     });
-    const found = new Map();
+    const groups = new Map([
+      ['Pinned', []], ['Projects', []], ['Recents', []], ['Other / unclassified', []]
+    ]);
+    const seen = new Set();
     rootSet.forEach((root) => root.querySelectorAll('a[href]').forEach((anchor) => {
       if (!isConversationLink(anchor)) return;
       const url = new URL(anchor.href);
       const href = url.origin + url.pathname;
-      if (!found.has(href)) found.set(href, {
+      if (seen.has(href)) return;
+      seen.add(href);
+      const item = {
         id: href, url: href, title: cleanLabel(anchor) || 'Untitled conversation',
-        source: 'sidebar', platform: /gemini\.google\.com$/i.test(location.hostname) ? 'Gemini' : 'ChatGPT'
-      });
+        source: 'sidebar', platform: /gemini\\.google\\.com$/i.test(location.hostname) ? 'Gemini' : 'ChatGPT'
+      };
+      const section = sectionLabel(anchor, root);
+      if (!groups.has(section)) groups.set(section, []);
+      groups.get(section).push(item);
     }));
-    return Array.from(found.values());
+    return Array.from(groups, ([name, conversations]) => ({ name, conversations })).filter((group) => group.conversations.length);
   };
 
-
-
-  /* Discover sidebar content by semantic section instead of flattening every link. */
-  P.discoverSections = function () {
-    const sidebarCandidates = Array.from(document.querySelectorAll('nav, aside, [role="navigation"], [data-testid*="sidebar"], [class*="sidebar"], [class*="Sidebar"]'))
-      .filter((node) => !node.closest('#dsx-host'));
-    const sidebar = sidebarCandidates.sort((a, b) => (b.querySelectorAll('a[href]').length - a.querySelectorAll('a[href]').length))[0];
-    if (!sidebar) return [];
-
-    const classify = (label) => {
-      const value = (label || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-      if (/^(pinned|favourites|favorites)$/.test(value)) return 'pinned';
-      if (/^(projects?)$/.test(value)) return 'projects';
-      if (/^(recents?|recent chats?)$/.test(value)) return 'recents';
-      return 'other';
-    };
-    const headings = Array.from(sidebar.querySelectorAll('h1,h2,h3,h4,[role="heading"],[data-testid*="heading"],button,[aria-label]'));
-    const sectionNodes = [];
-    headings.forEach((heading) => {
-      const label = cleanLabel(heading) || heading.getAttribute('aria-label') || '';
-      const type = classify(label);
-      if (type === 'other' && !label) return;
-      if (type !== 'other' || /^(shared|gpts?|your chats|chats|workspace|folders?)$/i.test(label)) {
-        sectionNodes.push({ heading, label, type });
-      }
-    });
-
-    const links = Array.from(sidebar.querySelectorAll('a[href]')).filter(isConversationLink);
-    const sectionFor = (anchor) => {
-      // Walk preceding siblings/ancestors to find the nearest recognised section heading.
-      let node = anchor;
-      while (node && node !== sidebar) {
-        let sibling = node.previousElementSibling;
-        while (sibling) {
-          const text = cleanLabel(sibling);
-          const type = classify(text);
-          if (type !== 'other') return { type, label: text };
-          const nested = Array.from(sibling.querySelectorAll('h1,h2,h3,h4,[role="heading"],button,[aria-label]'))
-            .map((el) => ({ label: cleanLabel(el), type: classify(cleanLabel(el)) }))
-            .find((item) => item.type !== 'other');
-          if (nested) return nested;
-          sibling = sibling.previousElementSibling;
-        }
-        node = node.parentElement;
-      }
-      // Fallback: inspect the nearest labelled group/container.
-      const group = anchor.closest('[role="group"],section,[data-testid*="section"], [class*="group"], [class*="Group"]');
-      if (group) {
-        const labelNode = group.querySelector('h1,h2,h3,h4,[role="heading"],button,[aria-label]');
-        if (labelNode) {
-          const label = cleanLabel(labelNode);
-          return { type: classify(label), label };
-        }
-      }
-      return { type: 'other', label: 'Uncategorised sidebar items' };
-    };
-
-    const sections = new Map();
-    const add = (type, label, item) => {
-      const key = type + ':' + label.toLowerCase();
-      if (!sections.has(key)) sections.set(key, { id: key, type, label, conversations: [] });
-      const section = sections.get(key);
-      if (!section.conversations.some((entry) => entry.url === item.url)) section.conversations.push(item);
-    };
-    links.forEach((anchor) => {
-      const url = new URL(anchor.href);
-      const item = { id: url.origin + url.pathname, url: url.origin + url.pathname,
-        title: cleanLabel(anchor) || 'Untitled conversation', source: 'sidebar',
-        platform: /gemini\\.google\\.com$/i.test(location.hostname) ? 'Gemini' : 'ChatGPT' };
-      const section = sectionFor(anchor);
-      add(section.type, section.label || (section.type === 'other' ? 'Other sidebar items' : section.type), item);
-    });
-
-    // Project containers are navigational folders, not conversation links. Surface them separately.
-    const projectHeading = sectionNodes.find((item) => item.type === 'projects');
-    if (projectHeading) {
-      const projectRoot = projectHeading.heading.parentElement;
-      const scope = projectRoot && projectRoot.parentElement ? projectRoot.parentElement : sidebar;
-      const folderCandidates = Array.from(scope.querySelectorAll('a[href],button,[role="button"]'))
-        .filter((el) => !isConversationLink(el) && cleanLabel(el) &&
-          (/project/i.test(el.getAttribute('aria-label') || '') || /folder/i.test(el.getAttribute('data-testid') || '') ||
-           el.querySelector('svg,[data-testid*="folder"], [aria-label*="folder" i]')));
-      const folders = folderCandidates.map((el) => ({ title: cleanLabel(el), elementText: cleanLabel(el),
-        url: el.href || null, kind: 'project-folder' }));
-      if (folders.length) sections.set('projects:project folders', { id: 'projects:project-folders', type: 'projects', label: 'Project folders', folders, conversations: [] });
-    }
-    const order = { pinned: 0, projects: 1, recents: 2, other: 3 };
-    return Array.from(sections.values()).sort((a, b) => (order[a.type] - order[b.type]) || a.label.localeCompare(b.label));
+  // Backward-compatible flat discovery for older callers/tests. New UI must use discoverSections().
+  P.discover = function () {
+    return P.discoverSections().flatMap((group) => group.conversations);
   };
 
   P.order = function (items, mode) {
