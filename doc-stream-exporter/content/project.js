@@ -93,7 +93,17 @@
       const attrs = [el.getAttribute('data-testid'), el.getAttribute('aria-label'), el.getAttribute('title')].filter(Boolean).join(' ').toLowerCase();
       const hasFolderIcon = !!el.querySelector('svg path[d*="M10"], svg path[d*="M3"]');
       if (!/project|folder/.test(attrs) && !hasFolderIcon) return;
-      const key = label.toLowerCase();
+      // Prefer stable project identity when the host exposes one. The visible label is
+      // only a fallback; two different projects may legitimately share the same title.
+      const identity = [
+        el.getAttribute('data-project-id'),
+        el.getAttribute('data-projectid'),
+        el.getAttribute('data-id'),
+        el.getAttribute('data-testid'),
+        el.getAttribute('aria-controls'),
+        el.getAttribute('href')
+      ].find((value) => value && value.trim());
+      const key = identity ? 'identity:' + identity.trim().toLowerCase() : 'label:' + label.toLowerCase();
       if (seen.has(key)) return;
       seen.add(key);
       found.push({ id: 'folder:' + key, title: label, element: el, kind: 'project-folder' });
@@ -159,10 +169,16 @@
     let observer;
     let changed = false;
     const mutation = new Promise((resolve) => {
-      if (!root || typeof MutationObserver === 'undefined') { resolve(false); return; }
+      const Observer = root && root.ownerDocument && root.ownerDocument.defaultView
+        ? root.ownerDocument.defaultView.MutationObserver
+        : g.MutationObserver;
+      if (!root || typeof Observer === 'undefined') { resolve(false); return; }
       let quietTimer;
-      const hardTimer = setTimeout(() => resolve(changed), 1800);
-      observer = new MutationObserver(() => {
+      const hardTimer = setTimeout(() => {
+        clearTimeout(quietTimer);
+        resolve(changed);
+      }, 1800);
+      observer = new Observer(() => {
         changed = true;
         clearTimeout(quietTimer);
         quietTimer = setTimeout(() => { clearTimeout(hardTimer); resolve(true); }, 250);
