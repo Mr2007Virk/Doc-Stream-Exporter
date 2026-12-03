@@ -432,3 +432,31 @@ Do not claim browser verification before the user performs this run. Do not gene
 4. Improve section classification when project folder rows are nested under a generic Projects panel but conversation links appear in a separate pane.
 5. Verify the actual manifest permissions and clean install package sync after the code is stable.
 6. Keep official user browser verification as the next external validation gate; provide ZIP only after current source CI and package build pass.
+
+
+---
+
+## 17. CI confirmation and folder regression coverage (2026-12-03)
+
+### Confirmed CI result
+- Push workflow run **47058600921** (run number 184), associated with documentation snapshot commit `db6dceedd50d3686a9e7a88737b85e7b99da34f5`, completed with conclusion **success**.
+- Job `check` completed successfully. Confirmed steps: dependency installation, dependency audit, JavaScript syntax check, automated tests, and install-package build.
+- This resolves the earlier uncertainty recorded in Section 16 for the documentation snapshot commit. The run is a real completed GitHub Actions result, not an inference from source.
+- The current branch's fetched `content/project.js` and `tests/project.test.js` include the mutation-driven folder-open test and same-title/different-project-ID test. The previous Section 16 checklist was stale on those two items by the time of this snapshot.
+- This confirms automated code checks and the workflow's package-build step for the run's checked-out commit. It does not prove the live ChatGPT sidebar markup or real attachment access.
+
+### Current code details inspected
+- Folder discovery uses available stable attributes (`data-project-id`, `data-projectid`, `data-id`, `data-testid`, `aria-controls`, and `href`) before falling back to the normalized label.
+- Folder opening observes mutations on the containing sidebar, waits for a quiet period (bounded by a hard timeout), disconnects the observer, and then reruns section discovery.
+- Automated coverage now includes asynchronous insertion of a conversation link after a folder click and two same-labelled folders with distinct `data-project-id` values.
+- Project collection validates all selected conversation URLs before creating queue state, waits for rendered conversation readiness, and normalizes downloader bytes from supported binary forms before archive storage. These flows still need targeted failure-path and live-browser validation.
+
+### Remaining work — next priority
+1. Inspect and test the exact attachment downloader implementation and message contract; current review has not yet located the implementation by the expected source path, so do not claim its network/auth behavior is proven.
+2. Add focused tests for attachment byte preservation, unsupported/empty downloader responses, unique archive paths, and downloaded/failed reporting.
+3. Exercise queue lifecycle and SPA/reload resume behavior with deterministic tests, including invalid input leaving existing queue state untouched.
+4. Inspect install-package contents and permissions against the source tree; the CI build passed, but a separate source/package parity review is still required.
+5. Keep live ChatGPT browser verification as the external gate for section classification, folder activation, conversation completeness, navigation/resume, and authenticated attachments.
+
+### Workflow trigger note
+- The latest lookup found a push-triggered run for the documentation snapshot commit. The earlier empty lookup for code commit `50f3a13baa1639d0af20cb278184f2f049564d57` therefore should not be interpreted as proof that CI is disabled; query both the exact head SHA and event, and verify the branch's current head before drawing conclusions.
