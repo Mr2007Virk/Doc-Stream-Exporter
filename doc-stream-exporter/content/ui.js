@@ -158,43 +158,72 @@
 
 
   /* ---------- project conversation selection and manual order ---------- */
-  UI.projectPicker = function (items, onStart) {
-    const selected = items.map((item, index) => Object.assign({ selected: true, order: index }, item));
+  UI.projectPicker = function (sections, onStart) {
     const close = () => overlay.remove();
-    const list = h('div', { class: 'list', style: 'max-height:48vh' });
-    const format = h('select', { class: 'input', 'aria-label': 'Project archive format' },
+    const selected = new Map();
+    const ordered = [];
+    let activeSection = null;
+    const body = h('div', { class: 'scroll' });
+    const footerCount = h('span', { class: 'sum', text: '0 conversations selected' });
+    const format = h('select', { 'aria-label': 'Project archive format' },
       h('option', { value: 'structured', text: 'Structured project archive (recommended)' }),
       h('option', { value: 'combined', text: 'One combined document' }));
-    const render = () => {
-      list.replaceChildren();
-      selected.forEach((item, index) => {
-        const check = h('input', { type: 'checkbox', checked: item.selected });
-        check.addEventListener('change', () => { item.selected = check.checked; });
-        const row = h('div', { class: 'item' },
-          h('label', { class: 't' }, check, ' ', item.title),
-          h('div', { class: 'hint', text: item.url }),
-          h('div', { class: 'row' },
-            h('button', { class: 'btn small', text: '↑', disabled: index === 0, onclick: () => { [selected[index - 1], selected[index]] = [selected[index], selected[index - 1]]; render(); } }),
-            h('button', { class: 'btn small', text: '↓', disabled: index === selected.length - 1, onclick: () => { [selected[index + 1], selected[index]] = [selected[index], selected[index + 1]]; render(); } })
-          ));
-        list.append(row);
-      });
+    const sectionList = h('div', { class: 'list' });
+    const conversationList = h('div', { class: 'list', style: 'max-height:34vh' });
+    const count = () => { footerCount.textContent = ordered.length + ' conversations selected'; };
+    const addConversation = (item, checked) => {
+      if (checked && !selected.has(item.url)) { selected.set(item.url, Object.assign({}, item)); ordered.push(item.url); }
+      if (!checked && selected.has(item.url)) { selected.delete(item.url); ordered.splice(ordered.indexOf(item.url), 1); }
+      count();
     };
-    render();
-    const start = h('button', { class: 'btn primary', text: 'Start collection', onclick: () => {
-      const chosen = selected.filter((item) => item.selected).map((item, index) => Object.assign({}, item, { exportOrder: index + 1 }));
-      if (!chosen.length) { UI.toast('Select at least one conversation.', 3000); return; }
-      close();
-      onStart({ conversations: chosen, format: format.value || 'structured' });
+    const renderConversationList = (section) => {
+      activeSection = section;
+      conversationList.replaceChildren();
+      const items = section.conversations || [];
+      if (!items.length) conversationList.append(h('div', { class: 'empty', text: section.folders ? 'Choose a project folder in the ChatGPT sidebar first. Project folders are shown separately when their controls can be recognised.' : 'No conversation links detected in this section.' }));
+      items.forEach((item) => {
+        const check = h('input', { type: 'checkbox', checked: selected.has(item.url) });
+        check.addEventListener('change', () => addConversation(item, check.checked));
+        conversationList.append(h('div', { class: 'item' }, h('label', { class: 't' }, check, ' ', item.title), h('span', { class: 'm', text: selected.has(item.url) ? 'Selected' : '' })));
+      });
+      const selectAll = h('button', { class: 'btn small', text: 'Select all in this section', onclick: () => { items.forEach((item) => addConversation(item, true)); renderConversationList(section); } });
+      const clear = h('button', { class: 'btn small', text: 'Clear section', onclick: () => { items.forEach((item) => addConversation(item, false)); renderConversationList(section); } });
+      body.querySelector('.section-actions')?.replaceChildren(selectAll, clear);
+    };
+    sections.forEach((section) => {
+      const button = h('button', { class: 'btn', text: section.label + ' (' + ((section.conversations || []).length) + ')' , onclick: () => renderConversationList(section) });
+      sectionList.append(button);
+    });
+    const orderList = h('div', { class: 'list', style: 'max-height:22vh' });
+    const renderOrder = () => {
+      orderList.replaceChildren();
+      ordered.forEach((url, index) => {
+        const item = selected.get(url);
+        orderList.append(h('div', { class: 'item' }, h('span', { class: 't', text: (index + 1) + '. ' + item.title }),
+          h('button', { class: 'btn small', text: '↑', disabled: index === 0, onclick: () => { [ordered[index - 1], ordered[index]] = [ordered[index], ordered[index - 1]]; renderOrder(); } }),
+          h('button', { class: 'btn small', text: '↓', disabled: index === ordered.length - 1, onclick: () => { [ordered[index + 1], ordered[index]] = [ordered[index], ordered[index + 1]]; renderOrder(); } })));
+      });
+      count();
+    };
+    const originalAdd = addConversation;
+    // Keep the order preview in sync after every checkbox change.
+    const startButton = h('button', { class: 'btn primary', text: 'Start collection', onclick: () => {
+      const conversations = ordered.map((url, index) => Object.assign({}, selected.get(url), { exportOrder: index + 1 }));
+      if (!conversations.length) { UI.toast('Select at least one conversation.', 3000); return; }
+      close(); onStart({ conversations, format: format.value || 'structured' });
     }});
-    const overlay = h('div', { class: 'overlay' },
-      h('div', { class: 'card' },
-        h('header', {}, h('h2', { text: 'Collect project conversations' }), h('button', { class: 'x', text: '×', onclick: close })),
-        h('div', { class: 'scroll' },
-          h('p', { class: 'hint', text: 'Choose conversations and arrange them in the exact order you want in the export. The displayed order is the export order; dates remain separate metadata.' }),
-          format, list, start
-        )));
+    const overlay = h('div', { class: 'overlay' }, h('div', { class: 'card' },
+      h('header', {}, h('h2', { text: 'Choose sidebar section' }), h('button', { class: 'x', text: '×', onclick: close })),
+      body));
+    body.append(h('p', { class: 'hint', text: 'Choose a sidebar section first. Then select conversations from that section. The extension will only collect after you press Start collection.' }),
+      sectionList, h('div', { class: 'section-actions bar' }), h('h3', { text: 'Conversations in selected section' }), conversationList,
+      h('h3', { text: 'Your export order' }), orderList, format);
+    body.append(startButton);
     UI.root.append(overlay);
+    // Update the order preview when selections change.
+    const oldRender = renderConversationList;
+    renderConversationList = function(section) { oldRender(section); renderOrder(); };
+    if (sections.length) renderConversationList(sections[0]);
   };
 
   /* ---------- completed project collection ---------- */
