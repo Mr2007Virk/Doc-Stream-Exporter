@@ -172,7 +172,7 @@
     if (entries.length > 65535) throw new RangeError('ZIP cannot contain more than 65,535 entries.');
     const usedPaths = new Set();
     const normalizedEntries = entries.map((entry) => {
-      if (!entry || typeof entry.name !== 'string' || !entry.name || entry.name.startsWith('/') || entry.name.includes('\\\\')) {
+      if (!entry || typeof entry.name !== 'string' || !entry.name || entry.name.startsWith('/') || /^[A-Za-z]:\\//.test(entry.name) || entry.name.includes('\\\\')) {
         throw new TypeError('ZIP entry names must be non-empty relative paths using forward slashes.');
       }
       const parts = entry.name.split('/');
@@ -196,9 +196,10 @@
     const parts = [];
     const central = [];
     let offset = 0;
-    for (const e of entries) {
-      const name = enc.encode(e.name);
+    for (const e of normalizedEntries) {
+      const name = e.nameBytes;
       const data = e.data;
+      if (data.length > 0xffffffff) throw new RangeError('ZIP entry exceeds the supported 4 GiB limit: ' + e.name);
       const crc = DSX.crc32(data);
 
       const lh = new Uint8Array(30 + name.length);
@@ -234,10 +235,15 @@
       ch.set(name, 46);
       central.push(ch);
 
-      offset += lh.length + data.length;
+      const nextOffset = offset + lh.length + data.length;
+      if (!Number.isSafeInteger(nextOffset) || nextOffset > 0xffffffff) {
+        throw new RangeError('ZIP local data exceeds the supported ZIP32 offset limit.');
+      }
+      offset = nextOffset;
     }
     const cdSize = central.reduce((s, c) => s + c.length, 0);
-    if (cdSize > 0xffffffff) throw new RangeError('ZIP central directory exceeds the supported 4 GiB limit.');
+    if (!Number.isSafeInteger(cdSize) || cdSize > 0xffffffff) throw new RangeError('ZIP central directory exceeds the supported 4 GiB limit.');
+    if (offset + cdSize + 22 > 0xffffffff) throw new RangeError('ZIP archive exceeds the supported ZIP32 size limit.');
     const end = new Uint8Array(22);
     const ev = new DataView(end.buffer);
     ev.setUint32(0, 0x06054b50, true);
