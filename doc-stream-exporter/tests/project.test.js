@@ -445,3 +445,43 @@ test('pause refuses to change a non-running queue', async () => {
   const project = require('../content/project.js').project;
   await assert.rejects(project.pause({ status: 'complete', index: 0, conversations: [] }, 'reason'), /running collection/i);
 });
+
+
+test('resume changes only a paused queue back to running without advancing its index', async () => {
+  const previousChrome = global.chrome;
+  const storage = {};
+  global.chrome = { storage: { local: {
+    async get(key) { return { [key]: storage[key] }; },
+    async set(value) { Object.assign(storage, value); },
+    async remove(key) { delete storage[key]; }
+  } } };
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const state = {
+    status: 'paused', index: 1, pauseReason: 'Incomplete scan', errors: [],
+    conversations: [
+      { url: 'https://chatgpt.com/c/one', status: 'complete' },
+      { url: 'https://chatgpt.com/c/two', status: 'pending' }
+    ]
+  };
+  try {
+    await project.setState(state);
+    await project.resume(state);
+    const saved = await project.getState();
+    assert.equal(saved.status, 'running');
+    assert.equal(saved.pauseReason, null);
+    assert.equal(saved.index, 1);
+    assert.equal(saved.conversations[0].status, 'complete');
+    assert.equal(saved.conversations[1].status, 'pending');
+  } finally {
+    global.chrome = previousChrome;
+  }
+});
+
+test('resume refuses to change a queue that is not paused', async () => {
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  await assert.rejects(project.resume({ status: 'running', index: 0, conversations: [] }), /paused collection/i);
+});
