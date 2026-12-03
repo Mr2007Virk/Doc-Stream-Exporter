@@ -38,16 +38,17 @@
       if (/recent/.test(label)) return 'Recents';
       if (/project/.test(label)) return 'Projects';
     }
-    // Fallback: inspect nearby preceding section headings without treating the whole sidebar as one group.
-    let sibling = anchor;
-    while (sibling && sibling !== root) {
-      sibling = sibling.previousElementSibling;
-      if (!sibling) break;
-      const text = (sibling.innerText || sibling.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
-      if (text && text.length < 80) {
-        if (/^pinned\b/.test(text)) return 'Pinned';
-        if (/^projects\b/.test(text)) return 'Projects';
-        if (/^recents?\b/.test(text)) return 'Recents';
+    // Fallback: inspect preceding siblings at each ancestor level for visible section headings.
+    for (let node = anchor; node && node !== root; node = node.parentElement) {
+      let sibling = node.previousElementSibling;
+      while (sibling) {
+        const text = (sibling.innerText || sibling.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        if (text && text.length < 80) {
+          if (/^pinned\b/.test(text)) return 'Pinned';
+          if (/^projects\b/.test(text)) return 'Projects';
+          if (/^recents?\b/.test(text)) return 'Recents';
+        }
+        sibling = sibling.previousElementSibling;
       }
     }
     return 'Other / unclassified';
