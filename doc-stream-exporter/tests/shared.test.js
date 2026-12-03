@@ -31,7 +31,7 @@ test('binary normalization rejects missing and unsupported payloads', async () =
 });
 
 test('attachment archive paths are safe and unique by index', () => {
-  assert.equal(DSX.attachmentPath(0, '../report?.pdf'), 'attachments/001-.._report_.pdf');
-  assert.equal(DSX.attachmentPath(1, '../report?.pdf'), 'attachments/002-.._report_.pdf');
+  assert.equal(DSX.attachmentPath(0, '../report?.pdf'), 'attachments/001-_report_.pdf');
+  assert.equal(DSX.attachmentPath(1, '../report?.pdf'), 'attachments/002-_report_.pdf');
   assert.throws(() => DSX.attachmentPath(-1, 'x'), /non-negative integer/);
 });
