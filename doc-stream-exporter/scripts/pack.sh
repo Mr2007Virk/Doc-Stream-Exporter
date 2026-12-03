@@ -13,6 +13,15 @@ cp "$SOURCE_DIR/manifest.json" "$SOURCE_DIR/shared.js" "$SOURCE_DIR/background.j
   "$SOURCE_DIR/options.html" "$SOURCE_DIR/options.js" "$SOURCE_DIR/README.md" "$INSTALL_DIR/"
 cp -R "$SOURCE_DIR/content" "$INSTALL_DIR/content"
 
+# On CI, rebuilding must not silently repair a stale committed package. The
+# generated folder should already match source in a clean checkout.
+if git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if [ -n "$(git -C "$REPO_ROOT" status --porcelain -- "$(basename "$INSTALL_DIR")")" ]; then
+    echo "ERROR: checked-in Chrome install folder differs from source. Run npm run pack, then commit the regenerated folder." >&2
+    exit 1
+  fi
+fi
+
 mkdir -p "$DIST_DIR"
 rm -f "$DIST_DIR/doc-stream-exporter.zip"
 (
