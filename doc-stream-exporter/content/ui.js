@@ -170,7 +170,8 @@
       h('option', { value: 'combined', text: 'One combined document' }));
     const sectionList = h('div', { class: 'list' });
     const conversationList = h('div', { class: 'list', style: 'max-height:34vh' });
-    const count = () => { footerCount.textContent = ordered.length + ' conversations selected'; };\n    let renderOrder = () => {};
+    const count = () => { footerCount.textContent = ordered.length + ' conversations selected'; };
+    let renderOrder = () => {};
     const addConversation = (item, checked) => {
       if (checked && !selected.has(item.url)) { selected.set(item.url, Object.assign({}, item)); ordered.push(item.url); }
       if (!checked && selected.has(item.url)) { selected.delete(item.url); ordered.splice(ordered.indexOf(item.url), 1); }
@@ -224,28 +225,6 @@
     const oldRender = renderConversationList;
     renderConversationList = function(section) { oldRender(section); renderOrder(); };
     if (sections.length) renderConversationList(sections[0]);
-  };
-
-  /* ---------- section-first sidebar navigation ---------- */
-  UI.sectionPicker = function (groups, onChoose) {
-    const overlay = h('div', { class: 'overlay' });
-    const close = () => overlay.remove();
-    const body = h('div', { class: 'scroll' });
-    groups.forEach((group) => {
-      const button = h('button', { class: 'btn', style: 'width:100%;display:flex;justify-content:space-between;align-items:center;margin:5px 0', onclick: () => {
-        close();
-        UI.projectPicker(group.conversations, (selection) => onChoose(selection, group.name));
-      }},
-        h('span', { text: group.name }),
-        h('span', { class: 'm', text: group.conversations.length + ' conversations' }));
-      body.append(button);
-    });
-    body.append(h('p', { class: 'hint', text: 'Choose a sidebar section first. Items that could not be confidently classified are kept under Other / unclassified.' }));
-    const card = h('div', { class: 'card narrow' },
-      h('header', {}, h('h2', { text: 'Choose a sidebar section' }), h('button', { class: 'x', text: '×', onclick: close })),
-      body);
-    overlay.append(card);
-    UI.root.append(overlay);
   };
 
   /* ---------- completed project collection ---------- */
