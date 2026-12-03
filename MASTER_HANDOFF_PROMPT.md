@@ -460,3 +460,29 @@ Do not claim browser verification before the user performs this run. Do not gene
 
 ### Workflow trigger note
 - The latest lookup found a push-triggered run for the documentation snapshot commit. The earlier empty lookup for code commit `50f3a13baa1639d0af20cb278184f2f049564d57` therefore should not be interpreted as proof that CI is disabled; query both the exact head SHA and event, and verify the branch's current head before drawing conclusions.
+
+
+---
+
+## 18. Install-package parity repair (2026-12-03)
+
+### Problem found
+A direct comparison showed that the checked-in `Doc-Stream-Exporter-v2.0.0-chrome-install/` folder was stale:
+- Its manifest omitted the archive-review and project-collection modules present in the authoritative source manifest.
+- Its main bootstrap was the older single-conversation flow and did not contain the current project collection workflow.
+- Therefore, the earlier CI package-build success did not prove that the checked-in install folder matched the source.
+
+### Changes made
+- `1d7227215067672ef82267586c9e1a425af8201c` — changed `doc-stream-exporter/scripts/pack.sh` so packaging first rebuilds the existing root install folder from the authoritative `doc-stream-exporter/` source, then creates the ZIP from that exact folder. The intentional two-folder root layout is preserved.
+- Synced the install folder's manifest, shared/background/options files, README, and all content modules from the source. The final package sync commit in this sequence is `8a0d7cf74fa15de2f8f9ef8012025f95559c4a7e`.
+- Verified exact blob-SHA parity between source and install-folder copies for `manifest.json`, `content/main.js`, `content/project.js`, `content/archive.js`, `content/archive-ui.js`, and `content/ui.js`. Each checked pair matched.
+
+### Validation state
+- Push run `47059932315` and PR run `47059938489` were both found for the synced branch head `8a0d7cf74fa15de2f8f9ef8012025f95559c4a7e`.
+- At the time of this note, the push run had passed dependency installation, audit, and syntax checking; automated tests were still running and package build had not yet started. Do not mark this package repair CI-verified until the run completes successfully.
+- The script rebuilds the install folder and creates a ZIP during CI. A further hardening step remains: make CI fail if running the sync produces tracked install-folder changes, so future drift cannot silently recur.
+
+### Next
+1. Confirm the push run completes tests and package build successfully.
+2. Add a parity assertion to CI (or a dedicated check script) so the committed install folder is verified against source, rather than merely regenerated transiently during packaging.
+3. Inspect the generated ZIP artifact/package contents and only then prepare the user's browser-test build.
