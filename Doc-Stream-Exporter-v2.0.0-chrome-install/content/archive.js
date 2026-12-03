@@ -80,7 +80,7 @@
         speaker: getSpeaker(raw),
         priority: priority.priority,
         reason: priority.reason,
-        confidence: confidenceFor(text, priority.signals),
+        heuristicScore: confidenceFor(text, priority.signals),
         evidence: text.slice(0, 240),
         signals: priority.signals
       });
@@ -95,7 +95,7 @@
             date: segment.date || segment.createdAt || segment.timestamp || null,
             type: item.type,
             statement: item.statement,
-            confidence: item.statement.length >= 35 ? 0.85 : 0.65
+            heuristicScore: item.statement.length >= 35 ? 0.85 : 0.65
           });
         });
       }
