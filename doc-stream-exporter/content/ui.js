@@ -158,7 +158,7 @@
 
 
   /* ---------- project conversation selection and manual order ---------- */
-  UI.projectPicker = function (sections, onStart) {
+  UI.projectPicker = function (sections, onStart, onOpenFolder) {
     const close = () => overlay.remove();
     const selected = new Map();
     const ordered = [];
@@ -182,7 +182,18 @@
       activeSection = section;
       conversationList.replaceChildren();
       const items = section.conversations || [];
-      if (!items.length) conversationList.append(h('div', { class: 'empty', text: section.folders ? 'Choose a project folder in the ChatGPT sidebar first. Project folders are shown separately when their controls can be recognised.' : 'No conversation links detected in this section.' }));
+      const folders = section.folders || [];
+      if (folders.length) {
+        conversationList.append(h('div', { class: 'hint', text: 'Project folders — open one to load its conversations:' }));
+        folders.forEach((folder) => conversationList.append(h('div', { class: 'item' },
+          h('span', { class: 't', text: '📁 ' + folder.title }),
+          h('button', { class: 'btn small', text: 'Open folder', onclick: async () => {
+            if (!onOpenFolder) { UI.toast('Folder navigation is not available.', 3000); return; }
+            try { close(); const refreshed = await onOpenFolder(folder); UI.projectPicker(refreshed, onStart, onOpenFolder); }
+            catch (e) { UI.toast('Could not open project folder: ' + e.message, 6000); }
+          } }))));
+      }
+      if (!items.length && !folders.length) conversationList.append(h('div', { class: 'empty', text: 'No conversation links or recognised folder controls detected in this section.' }));
       items.forEach((item) => {
         const check = h('input', { type: 'checkbox', checked: selected.has(item.url) });
         check.addEventListener('change', () => addConversation(item, check.checked));
@@ -193,7 +204,7 @@
       body.querySelector('.section-actions')?.replaceChildren(selectAll, clear);
     };
     sections.forEach((section) => {
-      const button = h('button', { class: 'btn', text: section.label + ' (' + ((section.conversations || []).length) + ')' , onclick: () => renderConversationList(section) });
+      const button = h('button', { class: 'btn', text: section.label + ' (' + ((section.conversations || []).length) + ' conversations' + ((section.folders || []).length ? ', ' + section.folders.length + ' folders' : '') + ')' , onclick: () => renderConversationList(section) });
       sectionList.append(button);
     });
     const orderList = h('div', { class: 'list', style: 'max-height:22vh' });
