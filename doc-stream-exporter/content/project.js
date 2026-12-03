@@ -53,7 +53,35 @@
     return 'Other / unclassified';
   }
 
-  P.discoverSections = function () {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function collectSidebarLinks(root, groups, seen) {
+    root.querySelectorAll('a[href]').forEach((anchor) => {
+      if (!isConversationLink(anchor)) return;
+      const url = new URL(anchor.href);
+      const href = url.origin + url.pathname;
+      const section = sectionLabel(anchor, root);
+      const item = {
+        id: href, url: href, title: cleanLabel(anchor) || 'Untitled conversation',
+        source: 'sidebar', platform: /gemini\\.google\\.com$/i.test(location.hostname) ? 'Gemini' : 'ChatGPT'
+      };
+      const existing = seen.get(href);
+      // Prefer a confidently classified section over the unclassified fallback.
+      if (existing) {
+        if (existing.section === 'Other / unclassified' && section !== existing.section) {
+          groups.get(existing.section).splice(groups.get(existing.section).indexOf(existing.item), 1);
+          groups.get(section).push(item);
+          seen.set(href, { section, item });
+        }
+        return;
+      }
+      if (!groups.has(section)) groups.set(section, []);
+      groups.get(section).push(item);
+      seen.set(href, { section, item });
+    });
+  }
+
+  P.discoverSections = async function () {
     const roots = Array.from(document.querySelectorAll('nav, aside, [role="navigation"], [data-testid*="sidebar"], [class*="sidebar"], [class*="Sidebar"]'));
     const rootSet = new Set();
     roots.forEach((root) => {
@@ -63,21 +91,36 @@
     const groups = new Map([
       ['Pinned', []], ['Projects', []], ['Recents', []], ['Other / unclassified', []]
     ]);
-    const seen = new Set();
-    rootSet.forEach((root) => root.querySelectorAll('a[href]').forEach((anchor) => {
-      if (!isConversationLink(anchor)) return;
-      const url = new URL(anchor.href);
-      const href = url.origin + url.pathname;
-      if (seen.has(href)) return;
-      seen.add(href);
-      const item = {
-        id: href, url: href, title: cleanLabel(anchor) || 'Untitled conversation',
-        source: 'sidebar', platform: /gemini\.google\\.com$/i.test(location.hostname) ? 'Gemini' : 'ChatGPT'
-      };
-      const section = sectionLabel(anchor, root);
-      if (!groups.has(section)) groups.set(section, []);
-      groups.get(section).push(item);
-    }));
+    const seen = new Map();
+
+    for (const root of rootSet) {
+      const candidates = [root, ...Array.from(root.querySelectorAll('*'))].filter((el) => {
+        if (el.closest('#dsx-host')) return false;
+        const style = g.getComputedStyle ? g.getComputedStyle(el) : null;
+        return el.scrollHeight > el.clientHeight + 8 && (!style || /(auto|scroll|overlay)/.test(style.overflowY));
+      });
+      const scroller = candidates.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight))[0] || null;
+      if (!scroller) {
+        collectSidebarLinks(root, groups, seen);
+        continue;
+      }
+      const originalTop = scroller.scrollTop;
+      scroller.scrollTop = 0;
+      await wait(80);
+      collectSidebarLinks(root, groups, seen);
+      let previousTop = -1;
+      let steps = 0;
+      while (scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 4 && steps < 160) {
+        previousTop = scroller.scrollTop;
+        scroller.scrollTop = Math.min(scroller.scrollTop + Math.max(160, Math.floor(scroller.clientHeight * 0.75)), scroller.scrollHeight);
+        await wait(100);
+        collectSidebarLinks(root, groups, seen);
+        steps++;
+        if (scroller.scrollTop === previousTop) break;
+      }
+      scroller.scrollTop = originalTop;
+      await wait(40);
+    }
     return Array.from(groups, ([name, conversations]) => ({ name, label: name, conversations })).filter((group) => group.conversations.length);
   };
 
