@@ -104,6 +104,11 @@
   const MIME_BY_EXT = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', csv: 'text/csv', txt: 'text/plain', md: 'text/markdown', json: 'application/json', zip: 'application/zip', html: 'text/html', xml: 'application/xml', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm' };
   const MSG_SCOPE = '[data-message-author-role], user-query, model-response, message-content, article';
 
+  function safeDecode(value) {
+    try { return decodeURIComponent(value); }
+    catch (_) { return value; }
+  }
+
   function guessMime(name) {
     const m = /\.([a-z0-9]+)(\?|#|$)/i.exec(name || '');
     return (m && MIME_BY_EXT[m[1].toLowerCase()]) || '';
@@ -144,7 +149,7 @@
       if (href.split('#')[0] === location.href.split('#')[0]) return;
       const isFile = a.hasAttribute('download') || FILE_EXT.test(href) || /(oaiusercontent|googleusercontent)\.com/.test(href);
       if (!isFile) return;
-      const fromUrl = decodeURIComponent((new URL(href).pathname.split('/').pop() || '').slice(0, 120));
+      const fromUrl = safeDecode((new URL(href).pathname.split('/').pop() || '').slice(0, 120));
       add(href, a.getAttribute('download') || fromUrl || (a.textContent || '').trim(), 'dom', a);
     });
 
@@ -155,7 +160,7 @@
       const w = img.naturalWidth || img.width || 0;
       if (w && w < 64) return; // icons, avatars
       if (/avatar|profile|favicon|emoji/i.test(`${img.alt} ${img.className} ${src}`)) return;
-      const fromUrl = decodeURIComponent((new URL(src, location.href).pathname.split('/').pop() || ''));
+      const fromUrl = safeDecode((new URL(src, location.href).pathname.split('/').pop() || ''));
       const base = (img.alt || '').trim() || fromUrl || 'image';
       add(src, FILE_EXT.test(base) ? base : base.slice(0, 60) + '.png', 'dom', img);
     });
