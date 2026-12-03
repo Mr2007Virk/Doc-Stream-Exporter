@@ -764,3 +764,12 @@ The archive classifier previously exposed a numeric heuristic value as `confiden
 - `df79798a8ccee2ee10736cae058448e453882f1e` updates the test to assert the old confidence field is absent.
 - `ea0dffb4273542c9020c8cd6409b82386a0b8f1f` and `e9b4cca64e5f414d9eaf1483d10b1add16f28e20` sync the source files into the install folder.
 - CI pending for these changes.
+
+
+---
+
+## 31. Heuristic score correction verified (2026-12-03)
+
+- Latest run `47072146725` passed all eight workflow steps after the score-field and UI wording changes were synchronized.
+- Test log: **43 passed, 0 failed, 0 skipped**.
+- Earlier failures in this sequence were expected intermediate commits: one ran before the test update, and two ran before the install-folder synchronization. The latest synchronized head is green.
