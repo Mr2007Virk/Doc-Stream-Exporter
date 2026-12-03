@@ -15,7 +15,7 @@
     if (!anchor || !anchor.href || anchor.closest('#dsx-host')) return false;
     let url;
     try { url = new URL(anchor.href, location.href); } catch (_) { return false; }
-    if (url.origin !== location.origin || !CONVERSATION_PATH.test(url.pathname)) return false;
+    if (url.origin !== location.origin) return false;\n    const isGemini = /gemini\\.google\\.com$/.test(location.hostname);\n    if (!(isGemini ? GEMINI_CONVERSATION_PATH : CHATGPT_CONVERSATION_PATH).test(url.pathname)) return false;
     if (url.href.split('#')[0] === location.href.split('#')[0]) return false;
     return true;
   }
