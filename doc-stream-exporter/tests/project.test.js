@@ -199,3 +199,86 @@ test('same-named project folders remain distinct when stable project IDs differ'
   assert.equal(folders.length, 2);
   assert.notEqual(folders[0].id, folders[1].id);
 });
+
+
+test('queue failure advances exactly one item and records the failure', async () => {
+  const previousChrome = global.chrome;
+  const storage = {};
+  global.chrome = { storage: { local: {
+    async get(key) { return { [key]: storage[key] }; },
+    async set(value) { Object.assign(storage, value); },
+    async remove(key) { delete storage[key]; }
+  } } };
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const state = {
+    status: 'running', index: 0, errors: [],
+    conversations: [
+      { url: 'https://chatgpt.com/c/one', title: 'First', exportOrder: 1, status: 'pending' },
+      { url: 'https://chatgpt.com/c/two', title: 'Second', exportOrder: 2, status: 'pending' }
+    ]
+  };
+  try {
+    await project.setState(state);
+    await project.failCurrent(state, 'Page did not load');
+    const saved = await project.getState();
+    assert.equal(saved.index, 1);
+    assert.equal(saved.conversations[0].status, 'failed');
+    assert.equal(saved.conversations[0].error, 'Page did not load');
+    assert.equal(saved.conversations[1].status, 'pending');
+    assert.equal(saved.errors.length, 1);
+    assert.equal(project.current(saved).url, 'https://chatgpt.com/c/two');
+  } finally {
+    global.chrome = previousChrome;
+  }
+});
+
+test('cancel preserves queue records and marks the state cancelled', async () => {
+  const previousChrome = global.chrome;
+  const storage = {};
+  global.chrome = { storage: { local: {
+    async get(key) { return { [key]: storage[key] }; },
+    async set(value) { Object.assign(storage, value); },
+    async remove(key) { delete storage[key]; }
+  } } };
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const state = { status: 'running', index: 0, errors: [], conversations: [{ url: 'https://chatgpt.com/c/one', status: 'pending' }] };
+  try {
+    await project.setState(state);
+    const cancelled = await project.cancel();
+    assert.equal(cancelled.status, 'cancelled');
+    assert.equal(cancelled.conversations.length, 1);
+    assert.equal((await project.getState()).status, 'cancelled');
+  } finally {
+    global.chrome = previousChrome;
+  }
+});
+
+test('finish marks the queue complete without changing conversation order', async () => {
+  const previousChrome = global.chrome;
+  const storage = {};
+  global.chrome = { storage: { local: {
+    async get(key) { return { [key]: storage[key] }; },
+    async set(value) { Object.assign(storage, value); },
+    async remove(key) { delete storage[key]; }
+  } } };
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const state = { status: 'running', index: 2, errors: [], conversations: [
+    { url: 'https://chatgpt.com/c/one', exportOrder: 1 },
+    { url: 'https://chatgpt.com/c/two', exportOrder: 2 }
+  ] };
+  try {
+    await project.setState(state);
+    const finished = await project.finish(state);
+    assert.equal(finished.status, 'complete');
+    assert.ok(finished.completedAt);
+    assert.deepEqual(finished.conversations.map((item) => item.exportOrder), [1, 2]);
+  } finally {
+    global.chrome = previousChrome;
+  }
+});
