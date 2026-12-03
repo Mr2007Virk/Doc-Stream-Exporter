@@ -158,6 +158,47 @@
     UI.panel = panel;
   };
 
+
+  /* ---------- project conversation selection and manual order ---------- */
+  UI.projectPicker = function (items, onStart) {
+    const selected = items.map((item, index) => Object.assign({ selected: true, order: index }, item));
+    const close = () => overlay.remove();
+    const list = h('div', { class: 'list', style: 'max-height:48vh' });
+    const format = h('select', { class: 'input', 'aria-label': 'Project archive format' },
+      h('option', { value: 'structured', text: 'Structured project archive (recommended)' }),
+      h('option', { value: 'combined', text: 'One combined document' }));
+    const render = () => {
+      list.replaceChildren();
+      selected.forEach((item, index) => {
+        const check = h('input', { type: 'checkbox', checked: item.selected });
+        check.addEventListener('change', () => { item.selected = check.checked; });
+        const row = h('div', { class: 'item' },
+          h('label', { class: 't' }, check, ' ', item.title),
+          h('div', { class: 'hint', text: item.url }),
+          h('div', { class: 'row' },
+            h('button', { class: 'btn small', text: '↑', disabled: index === 0, onclick: () => { [selected[index - 1], selected[index]] = [selected[index], selected[index - 1]]; render(); } }),
+            h('button', { class: 'btn small', text: '↓', disabled: index === selected.length - 1, onclick: () => { [selected[index + 1], selected[index]] = [selected[index], selected[index + 1]]; render(); } })
+          ));
+        list.append(row);
+      });
+    };
+    render();
+    const start = h('button', { class: 'btn primary', text: 'Start collection', onclick: () => {
+      const chosen = selected.filter((item) => item.selected).map((item, index) => Object.assign({}, item, { exportOrder: index + 1 }));
+      if (!chosen.length) { UI.toast('Select at least one conversation.', 3000); return; }
+      close();
+      onStart({ conversations: chosen, format: format.value || 'structured' });
+    }});
+    const overlay = h('div', { class: 'overlay' },
+      h('div', { class: 'card' },
+        h('header', {}, h('h2', { text: 'Collect project conversations' }), h('button', { class: 'x', text: '×', onclick: close })),
+        h('div', { class: 'scroll' },
+          h('p', { class: 'hint', text: 'Choose conversations and arrange them in the exact order you want in the export. The displayed order is the export order; dates remain separate metadata.' }),
+          format, list, start
+        )));
+    UI.root.append(overlay);
+  };
+
   /* ---------- target picker ---------- */
   UI.startTarget = function (onPick) {
     UI.stopTarget();
