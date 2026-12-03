@@ -384,3 +384,24 @@ test('completeCurrent does not advance in-memory queue when Chrome state persist
     project.setState = originalSet;
   }
 });
+
+
+test('failCurrent does not advance queue state when Chrome storage rejects the write', async () => {
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const state = {
+    status: 'running', index: 0, errors: [],
+    conversations: [{ url: 'https://chatgpt.com/c/one', title: 'One', status: 'pending', error: null }]
+  };
+  const originalSet = project.setState;
+  project.setState = async () => { throw new Error('simulated storage failure'); };
+  try {
+    await assert.rejects(project.failCurrent(state, 'capture failed'), /simulated storage failure/);
+    assert.equal(state.index, 0);
+    assert.equal(state.conversations[0].status, 'pending');
+    assert.equal(state.errors.length, 0);
+  } finally {
+    project.setState = originalSet;
+  }
+});
