@@ -176,6 +176,7 @@
       if (checked && !selected.has(item.url)) { selected.set(item.url, Object.assign({}, item)); ordered.push(item.url); }
       if (!checked && selected.has(item.url)) { selected.delete(item.url); ordered.splice(ordered.indexOf(item.url), 1); }
       count();
+      renderOrder();
     };
     const renderConversationList = (section) => {
       activeSection = section;
