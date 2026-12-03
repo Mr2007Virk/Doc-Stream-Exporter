@@ -397,3 +397,14 @@ Once the current code passes CI, prepare a ZIP from the clean installable extens
 Record observations and update this handoff after the user reports them.
 
 Do not claim browser verification before the user performs this run. Do not generate a test ZIP until the latest CI is green and the installable package has been rebuilt from the exact verified source.
+
+
+### CI result for folder-discovery implementation
+- Run `47058010509` for code commit `f93563489620fa3603666f4cf920b13236033781` completed successfully.
+- Dependency installation: passed.
+- Dependency audit: passed.
+- JavaScript syntax: passed.
+- Automated tests: passed, including the new project-folder discovery and folder-open refresh tests.
+- Install-package build: passed.
+- This confirms code-level tests and packaging only. It does not confirm the real ChatGPT DOM exposes folder controls matching the heuristic selectors.
+- The handoff documentation update itself was committed as `238e268bf66943be98098b57a7f7e3071b323114`.
