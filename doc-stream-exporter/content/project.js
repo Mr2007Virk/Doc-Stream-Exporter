@@ -127,7 +127,7 @@
       const folderCandidates = Array.from(scope.querySelectorAll('a[href],button,[role="button"]'))
         .filter((el) => !isConversationLink(el) && cleanLabel(el) &&
           (/project/i.test(el.getAttribute('aria-label') || '') || /folder/i.test(el.getAttribute('data-testid') || '') ||
-           el.querySelector('svg,[data-testid*="folder"], [aria-label*="folder" i"]')));
+           el.querySelector('svg,[data-testid*="folder"], [aria-label*="folder" i]')));
       const folders = folderCandidates.map((el) => ({ title: cleanLabel(el), elementText: cleanLabel(el),
         url: el.href || null, kind: 'project-folder' }));
       if (folders.length) sections.set('projects:project folders', { id: 'projects:project-folders', type: 'projects', label: 'Project folders', folders, conversations: [] });
