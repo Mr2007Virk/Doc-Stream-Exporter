@@ -375,6 +375,20 @@
     return state;
   };
 
+  P.resume = async function (state) {
+    if (!state || state.status !== 'paused') throw new Error('Only a paused collection can be resumed.');
+    const nextState = Object.assign({}, state, {
+      status: 'running',
+      resumedAt: new Date().toISOString(),
+      pauseReason: null,
+      conversations: (state.conversations || []).map((item) => Object.assign({}, item)),
+      errors: (state.errors || []).slice()
+    });
+    await P.setState(nextState);
+    Object.assign(state, nextState);
+    return state;
+  };
+
   P.cancel = async function () {
     const state = await P.getState();
     if (state) {
