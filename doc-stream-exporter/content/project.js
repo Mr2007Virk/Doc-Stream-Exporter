@@ -316,10 +316,17 @@
       throw new Error('There is no pending conversation in this collection to complete.');
     }
     await P.saveRecord(Object.assign({}, record, { url: current.url, title: current.title, exportOrder: current.exportOrder }));
-    current.status = 'complete';
-    current.error = null;
-    state.index += 1;
-    await P.setState(state);
+    // Persist a separate next-state snapshot first. If Chrome storage rejects
+    // the write, the caller's in-memory queue remains pending and can recover
+    // the already-committed IndexedDB record without an accidental skip.
+    const nextState = Object.assign({}, state, {
+      conversations: state.conversations.map((item, index) => index === state.index
+        ? Object.assign({}, item, { status: 'complete', error: null })
+        : Object.assign({}, item)),
+      index: state.index + 1
+    });
+    await P.setState(nextState);
+    Object.assign(state, nextState);
     return state;
   };
 
