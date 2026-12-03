@@ -526,3 +526,9 @@ A direct comparison showed that the checked-in `Doc-Stream-Exporter-v2.0.0-chrom
 3. Review SPA navigation and reload resume paths in the bootstrap; test that each route transition captures once and cannot duplicate/skip queue entries.
 4. Inspect archive ZIP assembly for path validation and manifest/report consistency; then verify package contents from the CI artifact.
 5. Only after CI remains green, prepare one browser-test ZIP and request the user's real ChatGPT sidebar/attachment observations.
+
+
+### Attachment hardening CI result and queue tests
+- Push run **47060612760** for synced attachment-hardening head `afe9df17af191689569500e433b635c8474dbd2e` completed successfully. Dependency install, audit, syntax, tests, and install-package build all passed.
+- `62a54ecac916be344a6057dcb876eaa86cedfc4a` — added deterministic queue tests for failure progression, cancellation preserving queue records, and finish preserving export order. These tests use an isolated in-memory `chrome.storage.local` double; they do not exercise browser navigation or IndexedDB transactions.
+- Push run **47060749996** and PR run **47060755761** were found for this queue-test commit. Both were still in progress when this note was written. Poll the push run before marking the new queue tests green.
