@@ -282,3 +282,72 @@ test('finish marks the queue complete without changing conversation order', asyn
     global.chrome = previousChrome;
   }
 });
+
+
+test('begin rejects duplicate conversation URLs before clearing existing records', async () => {
+  const previousChrome = global.chrome;
+  const storage = {};
+  global.chrome = { storage: { local: {
+    async get(key) { return { [key]: storage[key] }; },
+    async set(value) { Object.assign(storage, value); },
+    async remove(key) { delete storage[key]; }
+  } } };
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  let clearCalls = 0;
+  const originalClearRecords = project.clearRecords;
+  project.clearRecords = async () => { clearCalls++; };
+  try {
+    await assert.rejects(project.begin({ conversations: [
+      { url: 'https://chatgpt.com/c/duplicate' },
+      { url: 'https://chatgpt.com/c/duplicate?source=sidebar' }
+    ] }), /selected more than once/i);
+    assert.equal(clearCalls, 0);
+    assert.equal(await project.getState(), null);
+  } finally {
+    project.clearRecords = originalClearRecords;
+    global.chrome = previousChrome;
+  }
+});
+
+test('begin rejects non-HTTPS and malformed conversation URLs before clearing records', async () => {
+  const previousChrome = global.chrome;
+  global.chrome = { storage: { local: { async get() { return {}; }, async set() {}, async remove() {} } } };
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  let clearCalls = 0;
+  const originalClearRecords = project.clearRecords;
+  project.clearRecords = async () => { clearCalls++; };
+  try {
+    await assert.rejects(project.begin({ conversations: [{ url: 'http://chatgpt.com/c/insecure' }] }), /HTTPS/i);
+    await assert.rejects(project.begin({ conversations: [{ url: 'not a url' }] }), /invalid URL/i);
+    assert.equal(clearCalls, 0);
+  } finally {
+    project.clearRecords = originalClearRecords;
+    global.chrome = previousChrome;
+  }
+});
+
+test('finish refuses to complete a queue that still has pending conversations', async () => {
+  const previousChrome = global.chrome;
+  const storage = {};
+  global.chrome = { storage: { local: {
+    async get(key) { return { [key]: storage[key] }; },
+    async set(value) { Object.assign(storage, value); },
+    async remove(key) { delete storage[key]; }
+  } } };
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const state = { status: 'running', index: 0, errors: [], conversations: [
+    { url: 'https://chatgpt.com/c/one', status: 'pending' }
+  ] };
+  try {
+    await assert.rejects(project.finish(state), /remain pending/i);
+    assert.equal((await project.getState()), null);
+  } finally {
+    global.chrome = previousChrome;
+  }
+});
