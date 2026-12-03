@@ -221,7 +221,8 @@
         await DSX.project.pause(state, reason);
         progress.close();
         projectRunning = false;
-        DSX.ui.toast(reason + ' No partial capture was marked complete and no later conversation was skipped ahead. Review the conversation in the browser, then start a fresh collection for the remaining work.', 12000);
+        DSX.ui.setResumeEnabled(true);
+        DSX.ui.toast(reason + ' No partial capture was marked complete and no later conversation was skipped ahead. Review or manually load more of the conversation, then use “Resume paused collection”.', 12000);
         return;
       }
       const attachments = [];
@@ -319,6 +320,16 @@
       if (!groups.length) { DSX.ui.toast('No conversation links found in the sidebar. Open or expand a sidebar section and retry.', 6500); return; }
       DSX.ui.projectPicker(groups, startProjectCollection, (folder) => DSX.project.openFolder(folder));
     },
+    resume: async () => {
+      try {
+        const state = await DSX.project.getState();
+        if (!state || state.status !== 'paused') throw new Error('There is no paused collection to resume.');
+        await DSX.project.resume(state);
+        DSX.ui.setResumeEnabled(false);
+        DSX.ui.toast('Resuming the paused collection from the same conversation. The scanner will check completeness again.', 5000);
+        await continueProjectCollection();
+      } catch (error) { DSX.ui.toast('Could not resume collection: ' + error.message, 7000); }
+    },
     whole: exportWholeThread,
     archive: buildArchiveReview
   });
@@ -330,5 +341,7 @@
     }
   });
 
+  DSX.project.getState().then((state) => DSX.ui.setResumeEnabled(!!state && state.status === 'paused'))
+    .catch((error) => DSX.ui.toast('Could not read collection state: ' + error.message, 7000));
   continueProjectCollection().catch((error) => DSX.ui.toast('Could not resume project collection: ' + error.message, 8000));
 })(globalThis);
