@@ -73,3 +73,35 @@ test('findScrollableAncestor prefers nested message-history scroller inside main
     dom.window.close();
   }
 });
+
+
+test('deepScan restores the original scroll position when an onStep hook throws', async () => {
+  const previousDocument = global.document;
+  const previousGetComputedStyle = global.getComputedStyle;
+  let scrollTop = 725;
+  const scroller = {
+    parentElement: null,
+    scrollHeight: 3000,
+    clientHeight: 500,
+    get scrollTop() { return scrollTop; },
+    set scrollTop(value) { scrollTop = value; }
+  };
+  global.document = { documentElement: {}, scrollingElement: scroller };
+  global.getComputedStyle = () => ({ overflowY: 'auto' });
+  const root = {
+    parentElement: scroller,
+    innerText: 'Visible content',
+    querySelectorAll: () => []
+  };
+
+  try {
+    await assert.rejects(
+      scanner.scanner.deepScan(root, { onStep: () => { throw new Error('simulated harvest failure'); } }),
+      /simulated harvest failure/
+    );
+    assert.equal(scroller.scrollTop, 725);
+  } finally {
+    global.document = previousDocument;
+    global.getComputedStyle = previousGetComputedStyle;
+  }
+});
