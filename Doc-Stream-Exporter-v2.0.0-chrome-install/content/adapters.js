@@ -59,11 +59,23 @@
     const byKey = new Map();
     const addAtt = (a) => {
       const key = a.source === 'sandbox' ? 'sandbox:' + a.sandboxPath : a.id;
+      if (a.messageId && !a.messageRef) a.messageRef = 'id:' + a.messageId;
       const prev = byKey.get(key);
       if (prev) {
         if (a.source === 'upload') { prev.name = a.name; prev.mime = a.mime || prev.mime; prev.size = a.size || prev.size; }
+        const related = a.messageId || (Array.isArray(a.messageIds) && a.messageIds[0]);
+        if (related) {
+          prev.messageIds = prev.messageIds || (prev.messageId ? [prev.messageId] : []);
+          if (!prev.messageIds.includes(related)) prev.messageIds.push(related);
+        }
+        if (a.messageRef) {
+          prev.messageRefs = prev.messageRefs || (prev.messageRef ? [prev.messageRef] : []);
+          if (!prev.messageRefs.includes(a.messageRef)) prev.messageRefs.push(a.messageRef);
+        }
         return;
       }
+      if (a.messageId) a.messageIds = [a.messageId];
+      if (a.messageRef) a.messageRefs = [a.messageRef];
       byKey.set(key, a);
       attachments.push(a);
     };
@@ -104,7 +116,18 @@
         addAtt({ id: 'sandbox' + path, name: path.split('/').pop() || 'file', mime: '', size: 0, source: 'sandbox', sandboxPath: path, messageId: m.id });
       }
       const label = role === 'user' ? 'You' : role === 'assistant' ? 'ChatGPT' : 'Tool';
-      segments.push({ text: `${label}:\n\n${text}`, role });
+      const createdAt = m.create_time || m.created_at || m.timestamp || null;
+      segments.push({
+        id: m.id || node.id || `message-${segments.length + 1}`,
+        messageId: m.id || node.id || null,
+        messageRef: 'id:' + (m.id || node.id || ('message-' + (segments.length + 1))),
+        parentNodeId: node.parent || null,
+        parentId: node.parent && mapping[node.parent] && mapping[node.parent].message ? mapping[node.parent].message.id || null : null,
+        timestamp: createdAt,
+        createdAt,
+        role,
+        text: label + ':\n\n' + text
+      });
     });
     return { segments, attachments, title: (json && json.title) || '' };
   }
@@ -186,12 +209,29 @@
   DSX.discoverDomAttachments = function (root) {
     root = root || document.body;
     const found = [];
-    const seen = new Set();
+    const byUrl = new Map();
     const isOwn = (n) => DSX.uiHost && DSX.uiHost.contains(n);
-    const add = (url, name, source) => {
-      if (!url || seen.has(url)) return;
-      seen.add(url);
-      found.push({ id: url, url, name: DSX.sanitizeFilename(name, 'file-' + (found.length + 1)), mime: guessMime(name) || guessMime(url), size: 0, source });
+    const add = (url, name, source, element) => {
+      if (!url) return;
+      const message = element && element.closest ? element.closest('[data-message-id], [data-message-author-role], user-query, model-response, message-content, article') : null;
+      const messageId = message && (message.getAttribute('data-message-id') || message.getAttribute('data-id') || message.id) || null;
+      const messageText = message ? (message.innerText || message.textContent || '').trim() : '';
+      const messageRef = messageId ? 'id:' + messageId : messageText ? 't:' + messageText.slice(0, 120) : null;
+      const previous = byUrl.get(url);
+      if (previous) {
+        if (messageId) {
+          previous.messageIds = previous.messageIds || [];
+          if (!previous.messageIds.includes(messageId)) previous.messageIds.push(messageId);
+        }
+        if (messageRef) {
+          previous.messageRefs = previous.messageRefs || [];
+          if (!previous.messageRefs.includes(messageRef)) previous.messageRefs.push(messageRef);
+        }
+        return;
+      }
+      const item = { id: url, url, name: DSX.sanitizeFilename(name, 'file-' + (found.length + 1)), mime: guessMime(name) || guessMime(url), size: 0, source, messageId, messageIds: messageId ? [messageId] : [], messageRef, messageRefs: messageRef ? [messageRef] : [], messageRole: message && message.getAttribute('data-message-author-role') || null };
+      byUrl.set(url, item);
+      found.push(item);
     };
 
     root.querySelectorAll('a[href]').forEach((a) => {
@@ -202,7 +242,7 @@
       const isFile = a.hasAttribute('download') || FILE_EXT.test(href) || /(oaiusercontent|googleusercontent)\.com/.test(href);
       if (!isFile) return;
       const fromUrl = decodeURIComponent((new URL(href).pathname.split('/').pop() || '').slice(0, 120));
-      add(href, a.getAttribute('download') || fromUrl || (a.textContent || '').trim(), 'dom');
+      add(href, a.getAttribute('download') || fromUrl || (a.textContent || '').trim(), 'dom', a);
     });
 
     root.querySelectorAll('img[src]').forEach((img) => {
@@ -214,7 +254,7 @@
       if (/avatar|profile|favicon|emoji/i.test(`${img.alt} ${img.className} ${src}`)) return;
       const fromUrl = decodeURIComponent((new URL(src, location.href).pathname.split('/').pop() || ''));
       const base = (img.alt || '').trim() || fromUrl || 'image';
-      add(src, FILE_EXT.test(base) ? base : base.slice(0, 60) + '.png', 'dom');
+      add(src, FILE_EXT.test(base) ? base : base.slice(0, 60) + '.png', 'dom', img);
     });
     return found;
   };
