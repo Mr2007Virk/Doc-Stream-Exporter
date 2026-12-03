@@ -611,3 +611,8 @@ The project queue stores conversation records in IndexedDB and its current index
 2. Add ZIP byte-level smoke tests (signature, central directory, UTF-8 names, CRC and entry contents) using a standard reader if available without adding unnecessary dependencies.
 3. Verify manifest/report consistency when some attachments fail or records are missing.
 4. Continue queue recovery failure-injection tests before producing the one browser-test package.
+
+
+### ZIP byte-level smoke test added (2026-12-03)
+- `454743aedacf52b345c003358d4d75862f929cd7` — added a deterministic ZIP structure test checking the local-file signature, central-directory signature, end-of-central-directory signature, entry count, and the standard CRC-32 test vector for `123456789`.
+- This test is pending CI. It validates writer structure and CRC metadata, but it does not replace opening the resulting archive with an independent ZIP reader.
