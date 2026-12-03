@@ -170,7 +170,7 @@
       h('option', { value: 'combined', text: 'One combined document' }));
     const sectionList = h('div', { class: 'list' });
     const conversationList = h('div', { class: 'list', style: 'max-height:34vh' });
-    const count = () => { footerCount.textContent = ordered.length + ' conversations selected'; };
+    const count = () => { footerCount.textContent = ordered.length + ' conversations selected'; };\n    let renderOrder = () => {};
     const addConversation = (item, checked) => {
       if (checked && !selected.has(item.url)) { selected.set(item.url, Object.assign({}, item)); ordered.push(item.url); }
       if (!checked && selected.has(item.url)) { selected.delete(item.url); ordered.splice(ordered.indexOf(item.url), 1); }
@@ -195,7 +195,7 @@
       sectionList.append(button);
     });
     const orderList = h('div', { class: 'list', style: 'max-height:22vh' });
-    const renderOrder = () => {
+    renderOrder = () => {
       orderList.replaceChildren();
       ordered.forEach((url, index) => {
         const item = selected.get(url);
