@@ -862,3 +862,11 @@ Correction:
 - Updated the source and checked-in install copy together.
 
 CI for this correction is pending. This is a defensive state-transition fix; IndexedDB fault injection and real browser interruption testing are still required.
+
+
+## 36. Regression-test assertion corrected (2026-12-03)
+
+The first CI run containing the malformed-URL test failed at that new assertion (run `47078295906`): the test regex was over-escaped, so it rejected the exact preserved URL even though discovery returned it correctly. All other 48 tests passed; dependency audit and syntax checks also passed. This was a test assertion defect, not a production-code failure.
+
+- `90897e7cf93e4fbadd1ae1a6099000eb2804c464` changes the assertion to a direct `endsWith('/bad%ZZ.pdf')` check.
+- CI for the corrected test and subsequent durable-pause change is pending. The previous failed run remains recorded; only the newest synchronized HEAD can establish green status.
