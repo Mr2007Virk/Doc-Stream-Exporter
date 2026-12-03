@@ -54,3 +54,17 @@ test('ZIP writer accepts empty binary files and rejects non-binary entry data', 
   assert.doesNotThrow(() => DSX.makeZip([{ name: 'empty.bin', data: new Uint8Array(0) }]));
   assert.throws(() => DSX.makeZip([{ name: 'bad.bin', data: 'not bytes' }]), /must be binary/i);
 });
+
+
+test('ZIP writer emits valid local, central-directory, and end records with CRC32', () => {
+  const payload = DSX.encodeUtf8('123456789');
+  assert.equal(DSX.crc32(payload), 0xcbf43926);
+  const zip = DSX.makeZip([{ name: 'notes.txt', data: payload }], new Date(2026, 0, 2, 3, 4, 6));
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  assert.equal(view.getUint32(0, true), 0x04034b50);
+  assert.equal(view.getUint32(14, true), 0xcbf43926);
+  const centralOffset = view.getUint32(zip.length - 22 + 16, true);
+  assert.equal(view.getUint32(centralOffset, true), 0x02014b50);
+  assert.equal(view.getUint32(zip.length - 22, true), 0x06054b50);
+  assert.equal(view.getUint16(zip.length - 22 + 8, true), 1);
+});
