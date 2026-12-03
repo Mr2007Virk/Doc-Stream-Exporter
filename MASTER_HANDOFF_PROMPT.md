@@ -493,3 +493,36 @@ A direct comparison showed that the checked-in `Doc-Stream-Exporter-v2.0.0-chrom
 - `9d3c071fe2c97c4dee2ccd8d6bf28608127477d2` — added a packaging guard: after regenerating the install folder, the script checks Git's working-tree status for that folder and fails if generated files differ from the committed package. This makes CI catch future source/package drift instead of silently accepting it.
 - This guard has not yet been validated by CI; check the push run for commit `9d3c071fe2c97c4dee2ccd8d6bf28608127477d2` before relying on it.
 - Local maintenance rule: after source changes, run `npm run pack` from `doc-stream-exporter/`. The script regenerates the root install folder; if files changed, it exits with a clear parity error so the regenerated files can be committed alongside the source changes. A clean checkout with matching source/package files should pass and produce the ZIP.
+
+
+---
+
+## 19. Attachment binary handling hardening (2026-12-03)
+
+### Confirmed packaging guard
+- Push workflow run **47060096246** (run 219) for commit `9d3c071fe2c97c4dee2ccd8d6bf28608127477d2` completed successfully.
+- Dependency installation, dependency audit, JavaScript syntax, automated tests, and install-package build all passed. The source-to-install-folder drift guard is therefore CI-validated for that commit.
+
+### Code changes
+- `a524f3d7fbf4d9e9c4ac716017e8844ee0006677` — moved attachment byte normalization into shared helper `DSX.normalizeBinary()`, so it can be tested independently and used by the project archive workflow.
+- `7c35b30b9ed4c69eeb1099016870026418a1a322` — changed project collection to use the shared normalizer instead of a private helper.
+- `4c0e2ff059d6f4ad8e52389ef62ed83bc147b224` — added tests for Uint8Array, ArrayBuffer, typed-array/DataView offsets, Blob, empty files, missing/unsupported values, and attachment archive paths.
+- `b0831bf8c2ffb7612818bd5fb8fc9802824d1941` — corrected the expected sanitized path in the new test.
+- Install-folder copies of `shared.js` and `content/main.js` were synchronized in commits `58722e0c8aadb17ea3927564ae006c7462a3d107` and `afe9df17af191689569500e433b635c8474dbd2e`.
+
+### Behavior and test boundaries
+- Supported binary inputs are copied into a fresh Uint8Array; typed-array and DataView byte offsets are preserved rather than accidentally including unrelated bytes from the backing buffer.
+- A valid zero-byte file is preserved as an empty file; missing or unsupported downloader payloads fail explicitly.
+- Attachment paths are deterministic and include a one-based zero-padded sequence, preventing same-named attachments within one conversation from overwriting each other. Filename sanitization removes path separators and unsafe characters.
+- The existing downloader contract remains `{bytes, mime}`; ChatGPT API download/authentication and signed-URL behavior have been inspected in source but still require live browser verification against current service behavior.
+
+### CI status for attachment changes
+- Push run **47060612760** and PR run **47060619099** were found for the synced head `afe9df17af191689569500e433b635c8474dbd2e`.
+- At the time of this note, both were still in progress. Do not mark the attachment tests or package sync as CI-verified until the push run completes successfully.
+
+### Next engineering tasks
+1. Poll the push workflow and fix any failing test or parity issue.
+2. Add queue lifecycle tests (invalid selection, begin, complete/fail progression, cancel, finish) using deterministic storage/IndexedDB test doubles where feasible.
+3. Review SPA navigation and reload resume paths in the bootstrap; test that each route transition captures once and cannot duplicate/skip queue entries.
+4. Inspect archive ZIP assembly for path validation and manifest/report consistency; then verify package contents from the CI artifact.
+5. Only after CI remains green, prepare one browser-test ZIP and request the user's real ChatGPT sidebar/attachment observations.
