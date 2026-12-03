@@ -1,0 +1,196 @@
+# Doc Stream Exporter — Master AI Handoff Prompt
+
+You are continuing development of **Doc-Stream-Exporter**. Work directly on the repository and current upgrade branch. Do not merely describe plans: inspect the current code, implement the next safe change, test it, and update this handoff as the project changes.
+
+## 1. Repository and branch
+
+- Repository: https://github.com/Mr2007Virk/Doc-Stream-Exporter
+- Owner/account: `Mr2007Virk`
+- Active implementation branch: `upgrade/archive-workflow`
+- Open draft PR: #1 — https://github.com/Mr2007Virk/Doc-Stream-Exporter/pull/1
+- Latest branch commit known at handoff preparation: `865f4eab60a3f25d39a03dae4642136cec22c011`
+- GitHub connector account link: `link_6b0e82cbc6608191a97f10c6b30bc92a`
+- Do all implementation on `upgrade/archive-workflow`. Do not merge PR #1, push to `main`, change branch protection/settings, or publish a release without the user's explicit instruction.
+
+## 2. User's objective
+
+Build a dependable Chrome extension that can collect complete ChatGPT and Gemini project conversations, including accessible attachments, into a structured project archive.
+
+The user wants to:
+1. Open ChatGPT/Gemini and navigate to the relevant project.
+2. Open the extension from the Chrome toolbar.
+3. Choose which sidebar area to explore.
+4. Select a project folder or conversation group.
+5. Select individual conversations and arrange the exact export order.
+6. Open each selected conversation, capture rendered messages in order, collect accessible attachments, and preserve message/attachment relationships.
+7. Export a structured ZIP as the primary format; optionally create one combined text document.
+
+The user's chosen order is authoritative for export ordering. Preserve timestamps as metadata when available; do not sort the export by timestamp unless explicitly requested.
+
+## 3. Critical UX correction from user testing
+
+The current project picker is wrong: it flattens conversation links from the sidebar into one list. In the user's actual ChatGPT sidebar, the UI visibly distinguishes:
+- Pinned
+- Projects (project folders and conversations nested under them)
+- Recents
+- Potential other/custom sections
+
+The user tested “Collect project conversations…” and saw pinned items plus roughly the latest 4–5 conversations, while conversations nested in the project area and other sidebar content were skipped or mixed. The user provided screenshots showing a Projects section with folders such as “Mega-doc-exporter”, “Philosophy work”, and “Archive Handoff Review”, plus nested conversations.
+
+**Required new workflow:** first show a section navigator, not a flat conversation picker:
+- Pinned
+- Projects
+- Recents
+- Other recognised sidebar sections
+
+When Projects is selected, show project folders separately. When a project folder is selected/opened, enumerate conversations belonging to that project. For Pinned/Recents/Other, show their own conversations. Let the user choose one or more items, arrange order, then start extraction.
+
+Important: ChatGPT's sidebar is dynamic and may virtualize/scroll-load content. Do not assume currently rendered links represent all items. Scroll the relevant sidebar container carefully and harvest items without duplicates; restore its prior scroll position. Avoid including settings/navigation links. Do not assume a stable CSS class or DOM shape. Build robust semantic/ARIA/text-based detection and retain a clear “unclassified” section when confidence is low rather than silently misclassifying.
+
+Projects may be represented as folder navigation rather than conversation URLs. Do not classify a folder as a conversation. Investigate the live DOM and current URL behavior before assuming a project folder route. If the extension cannot open a project folder reliably, make the UI instruct the user to open that folder manually and then click “Refresh conversations”; do not pretend automatic navigation works.
+
+## 4. Existing implementation
+
+Main source package is `doc-stream-exporter/`. The separate root folder `Doc-Stream-Exporter-v2.0.0-chrome-install/` is intended as the clean installable package, but it has not yet been synced with the newest source changes. Preserve this intentional two-folder layout; do not delete or consolidate either folder.
+
+Relevant files:
+- `doc-stream-exporter/manifest.json`: MV3 manifest; content scripts include shared.js, scanner, adapters, archive, exporter, ui, dialog, archive-ui, project.js, main.js.
+- `doc-stream-exporter/content/project.js`: sidebar discovery, IndexedDB archive records, chrome.storage.local queue/resume state.
+- `doc-stream-exporter/content/main.js`: toolbar panel bootstrap, single-conversation scan, project collection navigation/resume, ZIP generation.
+- `doc-stream-exporter/content/ui.js`: floating panel, project picker, progress and result modals.
+- `doc-stream-exporter/content/scanner.js`: visible DOM message extraction, scrolling/lazy-load scan, attachment discovery hook, completeness warnings.
+- `doc-stream-exporter/content/exporter.js`, `shared.js`: existing export/ZIP/document helpers; inspect exact APIs before calling them.
+- `doc-stream-exporter/tests/project.test.js`: current project discovery/order tests.
+- `doc-stream-exporter/package.json`: `npm run check`, `npm test`, `npm run pack`.
+
+### Existing project.js behavior
+- `DSX.project.discover()` searches broad nav/aside/sidebar containers for same-origin ChatGPT `/c/<id>` or Gemini `/app/<id>` links.
+- It deduplicates and returns a flat array with id/url/title/source/platform.
+- It does not understand Pinned vs Projects vs Recents or project folder hierarchy.
+- It has queue state in chrome.storage.local and stores conversation records in IndexedDB.
+- Queue methods include begin/current/completeCurrent/failCurrent/finish/cancel.
+
+### Existing UI behavior
+- Panel action “Collect project conversations…” immediately calls discover() and opens a flat checkbox/reorder picker.
+- Picker supports structured archive (default) or combined text.
+- Project result modal asks the user to click Download.
+- Replace the flat picker with section-first navigation. Keep user ordering and explicit download confirmation.
+
+### Existing main.js behavior
+- Starts queue, navigates selected URLs, scans rendered page, attempts attachment downloads, saves records, creates ZIP.
+- It resumes by calling continueProjectCollection() at bootstrap.
+- It currently has a 1.1-second fixed delay before scanning.
+- It currently validates only the first selected URL before starting; validate all selected URLs before queue begin.
+- On URL safety failure in continue, it records failure and advances.
+- It may have SPA navigation/reload lifecycle gaps; verify resume behavior on both full page loads and SPA route changes.
+- Verify progress modal closes on every path, including navigation and failures.
+- Confirm helper APIs and return shapes before relying on them: DSX.downloadAttachment, DSX.makeZip, DSX.encodeUtf8, DSX.buildBody, DSX.sanitizeFilename, DSX.timestamp, DSX.scanner.deepScan, DSX.ui.progress.
+- Do not claim attachment contents are captured until tested against actual accessible attachment types. Preserve failed/inaccessible file details in the report.
+
+### Existing scanner behavior
+- Extracts message-like DOM segments and scrolls the nearest scrollable ancestor.
+- Uses a bounded scan loop (up to 800 steps) and capture warnings.
+- It may have issues with virtualized ChatGPT history: old nodes may be removed as new ones appear. Verify that the map/order strategy preserves chronological DOM order when virtualization recycles nodes.
+- Its current selector and message identity logic may miss message wrappers or duplicate nested content. Test with real ChatGPT/Gemini pages where possible.
+
+## 5. Previously completed work and validation
+
+Recent work on the branch includes:
+- Project sidebar link discovery (flat, not section-aware).
+- ChatGPT/Gemini conversation URL filtering and deduplication.
+- Manual selection ordering and format choice.
+- Persistent queue and IndexedDB records.
+- Navigation/scan/attachment-attempt/ZIP pipeline.
+- Project manifest, per-conversation JSON/text, collection report, optional combined text.
+- Project picker/result modal.
+- Initial tests for same-origin discovery, Gemini routes, dedupe, and manual ordering.
+- Root README exists, but review and correct inaccurate layout wording later.
+
+Historical CI run `47039344761` passed dependency audit, JS syntax, tests, and install-package build for an earlier commit. Later runs `47039449523` (push) and `47039457453` (PR) were in progress when last checked. **Do not treat historical CI as proof of current HEAD.** Fetch latest branch head and latest workflow runs before claiming current validation.
+
+Earlier npm audit had one high-severity dependency issue; a subsequent audit passed. Re-run audit on current code before calling Stage 0 complete.
+
+## 6. Known gaps — priority order
+
+### P0 — required before calling project collection usable
+1. Section-aware sidebar navigator (Pinned / Projects / Recents / Other).
+2. Project-folder drill-down and refresh; distinguish folder links from conversation links.
+3. Sidebar scrolling/virtualization support; complete discovery with deduplication and scroll restoration.
+4. Validate every selected URL before beginning the queue.
+5. Reliable page readiness and scan completeness; replace fixed 1.1-second delay with observable DOM stability/readiness plus a bounded fallback.
+6. Verify navigation resume for full reload and SPA route transitions.
+7. Verify exact helper APIs and attachment download behavior.
+8. Add tests for section classification, nested project grouping, duplicate links across sections, queue resume/failure, and invalid URL rejection.
+
+### P1 — correctness and data integrity
+1. Verify scanner preserves complete message order under virtualized rendering.
+2. Keep attachment-to-message references and downloaded file bytes reliably.
+3. Handle large projects/large attachments without memory exhaustion; report skips.
+4. Avoid stale IndexedDB records and ensure failed captures do not silently export old data.
+5. Add recovery/cancel/retry and clear status/progress behavior.
+6. Ensure manifest/report accurately distinguish complete, partial, failed, inaccessible, and not attempted.
+
+### P2 — quality and usability
+1. Toolbar-first activation and concise navigation UI.
+2. Evidence/review UI should let users inspect what was captured and why a warning exists.
+3. Improve confidence and capture diagnostics.
+4. Add browser interaction tests and tests against supported real pages where feasible.
+5. Regression tests for duplicate/missing content, long conversations, attachments, and interrupted collection.
+
+### P3 — later intelligence improvements
+- P1–P4 priority classification is currently transparent keyword/length heuristics, not semantic AI understanding.
+- Personal knowledge extraction is too restrictive.
+- Confidence scoring is superficial.
+- Improve semantic classification only after project collection and foundational reliability are complete.
+
+## 7. Engineering constraints
+
+- Do not use or reintroduce the unofficial API conversation parser as the basis of project collection. User explicitly rejected API-parser work for this workflow. Use rendered page/sidebar DOM and browser-accessible attachments.
+- No fake completeness: mark partial scans and unavailable attachments clearly.
+- No silent misclassification. Keep “Other/unclassified” as a fallback.
+- Do not invent ChatGPT DOM selectors or route formats; inspect actual markup or make resilient fallbacks.
+- Keep the current source/install folder layout intact.
+- Do not create repeated ZIPs/releases for every small change. The user asked for a ZIP to test, but wants the final/meaningful package only after the upgrade is materially complete.
+- Do not merge PR #1 or alter main/branch settings.
+- Keep explanations concise and beginner-friendly. Focus on the highest-priority blocker and concrete actions.
+
+## 8. Working method for the next AI
+
+1. Fetch current branch head, compare it with the known SHA above, and inspect latest CI runs.
+2. Fetch current source files before editing; do not rely only on this handoff if code has changed.
+3. Start with P0 section-aware navigation. Implement tests alongside code.
+4. Run `npm ci`, `npm audit`, `npm run check`, `npm test`, and `npm run pack` in the source package. Fix failures; do not report success without output.
+5. Inspect the generated package and verify it contains the intended files. Do not sync the install folder until source is stable.
+6. Update this master handoff file after each substantial milestone with actual commit SHA, tests run/results, completed work, remaining work, and known limitations.
+7. Continue implementation rather than ending with a plan/status message.
+
+## 9. Current status snapshot (2026-12-03)
+
+- Current feature stage: project collection pipeline exists but sidebar discovery is flat and therefore does not meet the user's tested workflow.
+- Section-aware navigator: **not implemented**.
+- Project-folder drill-down: **not implemented**.
+- Complete sidebar virtualized discovery: **not implemented/verified**.
+- Rendered conversation scan: **implemented but real-page completeness not verified**.
+- Attachment download: **attempted in code; helper/API and real file preservation not yet verified**.
+- Structured ZIP generation: **implemented in code; real-world archive integrity not yet verified**.
+- Current HEAD at snapshot: `865f4eab60a3f25d39a03dae4642136cec22c011` (verify before using).
+- Latest CI for that HEAD: run IDs `47039449523` and `47039457453`; fetch current final statuses.
+- Release/install package sync: **not completed**.
+- PR #1: open draft, unmerged.
+
+## 10. Definition of done
+
+Do not call the upgrade complete until:
+- The sidebar navigator correctly separates Pinned, Projects, Recents, and Other on the user's ChatGPT layout.
+- Selecting a project folder shows its own conversations without mixing in pinned/recents.
+- Discovery can reach items beyond the initially visible sidebar viewport.
+- User can select and order conversations.
+- Each selected conversation is opened and scanned; content order and partial-capture warnings are trustworthy.
+- Accessible attachments are actually downloaded and linked to source conversations/messages; failures are reported.
+- Interrupted collection can resume without stale/duplicate records.
+- A structured ZIP opens successfully and contains correct manifest, per-conversation data, attachments, and report.
+- Current CI is green on the latest branch HEAD.
+- Installable extension package is synced and independently verified.
+- A final master handoff accurately describes the delivered build and remaining known limits.
+
+**First action:** inspect latest code and CI, then implement the section-first sidebar navigator and tests.
