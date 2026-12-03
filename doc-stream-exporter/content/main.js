@@ -158,7 +158,14 @@
       }
       // Recover the narrow crash window where IndexedDB saved the conversation
       // but chrome.storage.local had not yet advanced the queue index.
-      const previouslySaved = await DSX.project.getRecords([current.url]);
+      let previouslySaved;
+      try {
+        previouslySaved = await DSX.project.getRecords([current.url]);
+      } catch (error) {
+        const recoveryError = new Error('Could not verify saved archive state; the queue was paused to avoid skipping or duplicating a conversation. ' + (error.message || String(error)));
+        recoveryError.stopQueue = true;
+        throw recoveryError;
+      }
       if (previouslySaved.length) {
         await DSX.project.completeCurrent(state, previouslySaved[0]);
         projectRunning = false;
@@ -205,6 +212,10 @@
     } catch (error) {
       if (activeProgress) activeProgress.close();
       projectRunning = false;
+      if (error.stopQueue) {
+        DSX.ui.toast(error.message, 9000);
+        return;
+      }
       const latest = await DSX.project.getState();
       if (latest && latest.status === 'running') {
         await DSX.project.failCurrent(latest, error.message || String(error));
