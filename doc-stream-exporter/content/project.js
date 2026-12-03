@@ -160,15 +160,20 @@
     let changed = false;
     const mutation = new Promise((resolve) => {
       if (!root || typeof MutationObserver === 'undefined') { resolve(false); return; }
-      observer = new MutationObserver(() => { changed = true; });
+      let quietTimer;
+      const hardTimer = setTimeout(() => resolve(changed), 1800);
+      observer = new MutationObserver(() => {
+        changed = true;
+        clearTimeout(quietTimer);
+        quietTimer = setTimeout(() => { clearTimeout(hardTimer); resolve(true); }, 250);
+      });
       observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-current', 'data-state'] });
-      setTimeout(() => resolve(changed), 1800);
     });
     folder.element.click();
     await mutation;
     if (observer) observer.disconnect();
     // A folder can open without changing the sidebar DOM; always rescan after the bounded wait.
-    await wait(changed ? 180 : 350);
+    if (!changed) await wait(350);
     return P.discoverSections();
   };
 
