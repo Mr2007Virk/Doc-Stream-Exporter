@@ -97,8 +97,12 @@
       'Project collection report', 'Completed: ' + records.length + ' of ' + state.conversations.length,
       'Failed: ' + state.errors.length, '', ...state.conversations.map((c) => c.exportOrder + '. ' + c.title + ' — ' + c.status + (c.error ? ' — ' + c.error : ''))
     ].join('\n') });
-    downloadProjectZip(entries, 'project-archive_' + DSX.timestamp() + '.zip');
-    DSX.ui.toast('Project archive created: ' + records.length + ' captured, ' + state.errors.length + ' failed.', 8000);
+    const filename = 'project-archive_' + DSX.timestamp() + '.zip';
+    DSX.ui.projectResult(
+      'Captured ' + records.length + ' of ' + state.conversations.length + ' conversations. ' +
+      state.errors.length + ' conversation(s) failed. The archive preserves your selected order and includes per-conversation JSON, text, capture warnings, and every attachment that could be downloaded.',
+      () => downloadProjectZip(entries, filename)
+    );
   }
 
   function safeConversationUrl(item) {
