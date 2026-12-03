@@ -408,3 +408,27 @@ Do not claim browser verification before the user performs this run. Do not gene
 - Install-package build: passed.
 - This confirms code-level tests and packaging only. It does not confirm the real ChatGPT DOM exposes folder controls matching the heuristic selectors.
 - The handoff documentation update itself was committed as `238e268bf66943be98098b57a7f7e3071b323114`.
+
+
+---
+
+## 16. Folder discovery hardening follow-up (2026-12-03)
+
+### Changes
+- fbbc0ec176c28986b63367fa15db5b390b582204 — fixed folder accessible-label whitespace normalisation. The previous regular expression matched a literal backslash sequence rather than whitespace, so labels with repeated spaces could remain untidy.
+- b4e95e80770bf407beed85ee5afca5661b328652 — added a regression test for normalising whitespace in project folder accessible names.
+- 3cc6fc55e5e4126e06d8178dbe23b313bbc90e4b — changed folder opening to observe sidebar mutations and wait for the sidebar to update before rescanning.
+- 50f3a13baa1639d0af20cb278184f2f049564d57 — debounced mutation observation so the picker refreshes shortly after the sidebar settles rather than always waiting the full timeout.
+
+### Verification status
+- The previous folder implementation passed CI in run 47058010509.
+- The new whitespace and mutation-wait changes are later commits. A workflow-run lookup for latest commit 50f3a13baa1639d0af20cb278184f2f049564d57 returned no push run at the time of this note. Do not treat these follow-up changes as CI-verified until a run is found or triggered and passes.
+- The folder-open unit test currently verifies that the control is clicked and discovery returns groups. It does not yet simulate asynchronous sidebar contents being inserted after the click; add a mutation-driven test if this becomes flaky or the DOM contract is adjusted.
+
+### Next engineering tasks
+1. Determine why a push workflow run is not being returned for the latest commit; inspect workflow triggers and PR checks rather than assuming no workflow is needed.
+2. Add a deterministic test where clicking a folder causes a conversation link to be inserted into the sidebar, then assert refreshed discovery includes it.
+3. Add robust deduplication for folder controls using stable attributes/element identity rather than only visible label; avoid collapsing two distinct folders with the same title.
+4. Improve section classification when project folder rows are nested under a generic Projects panel but conversation links appear in a separate pane.
+5. Verify the actual manifest permissions and clean install package sync after the code is stable.
+6. Keep official user browser verification as the next external validation gate; provide ZIP only after current source CI and package build pass.
