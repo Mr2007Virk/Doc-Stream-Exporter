@@ -82,6 +82,25 @@
     });
   }
 
+  function discoverFolderControls(root) {
+    const found = [];
+    const seen = new Set();
+    const candidates = root.querySelectorAll('button, [role="button"], [data-testid*="project"], [aria-label*="project" i], [title*="project" i]');
+    candidates.forEach((el) => {
+      if (el.closest('#dsx-host') || el.querySelector('a[href]')) return;
+      const label = (el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+      if (!label || label.length > 100) return;
+      const attrs = [el.getAttribute('data-testid'), el.getAttribute('aria-label'), el.getAttribute('title')].filter(Boolean).join(' ').toLowerCase();
+      const hasFolderIcon = !!el.querySelector('svg path[d*="M10"], svg path[d*="M3"]');
+      if (!/project|folder/.test(attrs) && !hasFolderIcon) return;
+      const key = label.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      found.push({ id: 'folder:' + key, title: label, element: el, kind: 'project-folder' });
+    });
+    return found;
+  }
+
   P.discoverSections = async function () {
     const roots = Array.from(document.querySelectorAll('nav, aside, [role="navigation"], [data-testid*="sidebar"], [class*="sidebar"], [class*="Sidebar"]'));
     const rootSet = new Set();
@@ -122,7 +141,23 @@
       scroller.scrollTop = originalTop;
       await wait(40);
     }
-    return Array.from(groups, ([name, conversations]) => ({ name, label: name, conversations })).filter((group) => group.conversations.length);
+    const result = Array.from(groups, ([name, conversations]) => ({ name, label: name, conversations }));
+    const projectGroup = result.find((group) => group.name === 'Projects');
+    if (projectGroup) {
+      projectGroup.folders = [];
+      for (const root of rootSet) projectGroup.folders.push(...discoverFolderControls(root));
+      const uniqueFolders = new Map();
+      projectGroup.folders.forEach((folder) => { if (!uniqueFolders.has(folder.id)) uniqueFolders.set(folder.id, folder); });
+      projectGroup.folders = Array.from(uniqueFolders.values());
+    }
+    return result.filter((group) => group.conversations.length || (group.folders && group.folders.length));
+  };
+
+  P.openFolder = async function (folder) {
+    if (!folder || !folder.element || !folder.element.isConnected) throw new Error('This project folder control is no longer available. Refresh sidebar discovery and try again.');
+    folder.element.click();
+    await wait(350);
+    return P.discoverSections();
   };
 
   // Backward-compatible flat discovery for older callers/tests. New UI must use discoverSections().
