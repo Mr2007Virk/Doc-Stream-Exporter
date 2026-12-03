@@ -35,3 +35,22 @@ test('attachment archive paths are safe and unique by index', () => {
   assert.equal(DSX.attachmentPath(1, '../report?.pdf'), 'attachments/002-_report_.pdf');
   assert.throws(() => DSX.attachmentPath(-1, 'x'), /non-negative integer/);
 });
+
+
+test('ZIP writer rejects duplicate paths case-insensitively', () => {
+  assert.throws(() => DSX.makeZip([
+    { name: 'conversations/001-title/conversation.txt', data: new Uint8Array([1]) },
+    { name: 'Conversations/001-title/conversation.txt', data: new Uint8Array([2]) }
+  ]), /Duplicate ZIP entry path/i);
+});
+
+test('ZIP writer rejects absolute, traversal, and backslash paths', () => {
+  for (const name of ['/absolute.txt', '../escape.txt', 'folder/../escape.txt', 'folder\\\\escape.txt']) {
+    assert.throws(() => DSX.makeZip([{ name, data: new Uint8Array() }]), /relative paths|unsafe path segment/i);
+  }
+});
+
+test('ZIP writer accepts empty binary files and rejects non-binary entry data', () => {
+  assert.doesNotThrow(() => DSX.makeZip([{ name: 'empty.bin', data: new Uint8Array(0) }]));
+  assert.throws(() => DSX.makeZip([{ name: 'bad.bin', data: 'not bytes' }]), /must be binary/i);
+});
