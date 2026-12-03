@@ -486,3 +486,10 @@ A direct comparison showed that the checked-in `Doc-Stream-Exporter-v2.0.0-chrom
 1. Confirm the push run completes tests and package build successfully.
 2. Add a parity assertion to CI (or a dedicated check script) so the committed install folder is verified against source, rather than merely regenerated transiently during packaging.
 3. Inspect the generated ZIP artifact/package contents and only then prepare the user's browser-test build.
+
+
+### Package parity CI result and guard
+- Push run **47059932315** (run 215) for source/package sync commit `8a0d7cf74fa15de2f8f9ef8012025f95559c4a7e` completed with conclusion **success**. Dependency install, audit, syntax, tests, and package build all passed.
+- `9d3c071fe2c97c4dee2ccd8d6bf28608127477d2` — added a packaging guard: after regenerating the install folder, the script checks Git's working-tree status for that folder and fails if generated files differ from the committed package. This makes CI catch future source/package drift instead of silently accepting it.
+- This guard has not yet been validated by CI; check the push run for commit `9d3c071fe2c97c4dee2ccd8d6bf28608127477d2` before relying on it.
+- Local maintenance rule: after source changes, run `npm run pack` from `doc-stream-exporter/`. The script regenerates the root install folder; if files changed, it exits with a clear parity error so the regenerated files can be committed alongside the source changes. A clean checkout with matching source/package files should pass and produce the ZIP.
