@@ -333,11 +333,16 @@
   P.failCurrent = async function (state, error) {
     const current = P.current(state);
     if (!state || state.status !== 'running' || !current || current.status !== 'pending') return state;
-    current.status = 'failed';
-    current.error = String(error || 'Unknown capture error');
-    state.errors.push({ url: current.url, title: current.title, error: current.error });
-    state.index += 1;
-    await P.setState(state);
+    const message = String(error || 'Unknown capture error');
+    const nextState = Object.assign({}, state, {
+      conversations: state.conversations.map((item, index) => index === state.index
+        ? Object.assign({}, item, { status: 'failed', error: message })
+        : Object.assign({}, item)),
+      errors: (state.errors || []).concat([{ url: current.url, title: current.title, error: message }]),
+      index: state.index + 1
+    });
+    await P.setState(nextState);
+    Object.assign(state, nextState);
     return state;
   };
 
@@ -345,15 +350,28 @@
     if (!state || state.status !== 'running' || state.index < state.conversations.length) {
       throw new Error('The collection cannot finish while conversations remain pending.');
     }
-    state.status = 'complete';
-    state.completedAt = new Date().toISOString();
-    await P.setState(state);
+    const nextState = Object.assign({}, state, {
+      status: 'complete',
+      completedAt: new Date().toISOString(),
+      conversations: state.conversations.map((item) => Object.assign({}, item)),
+      errors: (state.errors || []).slice()
+    });
+    await P.setState(nextState);
+    Object.assign(state, nextState);
     return state;
   };
 
   P.cancel = async function () {
     const state = await P.getState();
-    if (state) { state.status = 'cancelled'; await P.setState(state); }
+    if (state) {
+      const nextState = Object.assign({}, state, {
+        status: 'cancelled',
+        conversations: (state.conversations || []).map((item) => Object.assign({}, item)),
+        errors: (state.errors || []).slice()
+      });
+      await P.setState(nextState);
+      Object.assign(state, nextState);
+    }
     return state;
   };
 
