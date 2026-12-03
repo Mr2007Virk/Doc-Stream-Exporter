@@ -740,3 +740,14 @@ Further queue review found that `failCurrent()`, `finish()`, and `cancel()` muta
 - `b748dffa203b4cd04a1e10f2ce69b37a98673f7f` adds a test-side structural reader that walks the central directory and local headers, checks offsets, UTF-8 filenames, store method, compressed/uncompressed lengths, CRC32, and exact payload bytes for text, Unicode nested paths, and an empty attachment.
 - This improves ZIP validation beyond checking only record signatures. It is still a test-side reader, not an independent third-party unzip implementation.
 - CI for this test commit is pending.
+
+
+---
+
+## 29. Latest CI confirmation (2026-12-03)
+
+- Run `47071744898` passed all eight steps after the ZIP round-trip test commit.
+- Run `47071779864` passed all eight steps at the latest documented head, including dependency audit, syntax, tests, and package build.
+- The latest test log reports **43 passed, 0 failed, 0 skipped**.
+- This confirms automated checks and the checked-in source/install-package parity at that head. It does not prove live ChatGPT sidebar, long-conversation, or authenticated attachment behavior.
+- PR #1 remains open, draft, unmerged, and mergeable. Do not merge as part of this work stage.
