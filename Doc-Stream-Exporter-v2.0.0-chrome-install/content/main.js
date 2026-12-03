@@ -167,6 +167,16 @@
     throw new Error('Conversation content did not become ready before the 20-second limit.');
   }
 
+  async function pauseAfterRecoveryFailure(state, reason) {
+    try {
+      if (state && state.status === 'running') await DSX.project.pause(state, reason);
+      DSX.ui.setResumeEnabled(true);
+      DSX.ui.toast(reason + ' The collection is durably paused; retry only after the storage problem is resolved.', 10000);
+    } catch (pauseError) {
+      DSX.ui.toast(reason + ' A durable pause could not be saved: ' + (pauseError.message || String(pauseError)), 10000);
+    }
+  }
+
   async function continueProjectCollection() {
     if (projectRunning || !g.chrome || !chrome.storage || !chrome.storage.local) return;
     const state = await DSX.project.getState();
@@ -254,7 +264,12 @@
       if (activeProgress) activeProgress.close();
       projectRunning = false;
       if (error.stopQueue) {
-        DSX.ui.toast(error.message, 9000);
+        try {
+          const latest = await DSX.project.getState();
+          await pauseAfterRecoveryFailure(latest, error.message || 'Saved archive state could not be verified.');
+        } catch (stateError) {
+          DSX.ui.toast((error.message || String(error)) + ' Collection state could not be read, so a durable pause could not be confirmed. ' + (stateError.message || String(stateError)), 10000);
+        }
         return;
       }
       let latest;
@@ -268,7 +283,7 @@
           if (pending) {
             try { saved = await DSX.project.getRecords([pending.url]); }
             catch (recoveryError) {
-              DSX.ui.toast('The queue was paused because saved archive state could not be verified. Nothing was skipped. ' + (recoveryError.message || String(recoveryError)), 9000);
+              await pauseAfterRecoveryFailure(latest, 'Saved archive state could not be verified. Nothing was skipped. ' + (recoveryError.message || String(recoveryError)));
               return;
             }
           }
@@ -279,7 +294,7 @@
               await continueProjectCollection();
               return;
             } catch (stateError) {
-              DSX.ui.toast('A conversation is saved, but queue state could not be updated. The queue was paused to avoid losing it. ' + (stateError.message || String(stateError)), 9000);
+              await pauseAfterRecoveryFailure(latest, 'A conversation is saved, but queue state could not be updated. Nothing was advanced. ' + (stateError.message || String(stateError)));
               return;
             }
           }
