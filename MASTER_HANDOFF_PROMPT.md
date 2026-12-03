@@ -773,3 +773,15 @@ The archive classifier previously exposed a numeric heuristic value as `confiden
 - Latest run `47072146725` passed all eight workflow steps after the score-field and UI wording changes were synchronized.
 - Test log: **43 passed, 0 failed, 0 skipped**.
 - Earlier failures in this sequence were expected intermediate commits: one ran before the test update, and two ran before the install-folder synchronization. The latest synchronized head is green.
+
+
+---
+
+## 32. Nested conversation scroller detection (2026-12-03)
+
+A scanner review identified a live-layout risk: `scanPage()` passes the `main` element, but the actual scrollable message history can be a nested descendant rather than an ancestor of `main`. The previous scanner only searched upward and could therefore scroll the page instead of the conversation history.
+
+- `a8f35a00d8f96f9b8fcb97cacd4fce68bdb72bd0` updates `findScrollableAncestor()` to prefer nested scrollable elements containing message wrappers, then fall back to scrollable ancestors/document.
+- `1526250f24930f0d33091840deec9ac70fd380e2` adds a regression test for a nested history scroller.
+- `7f2886b6b66ecc65ca369651ee16f81f97fede21` syncs scanner.js into the install folder.
+- Live ChatGPT and Gemini scroller markup still requires browser validation; this test covers the nested-container case only.
