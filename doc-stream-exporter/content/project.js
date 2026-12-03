@@ -125,8 +125,9 @@
   };
 
   // Backward-compatible flat discovery for older callers/tests. New UI must use discoverSections().
-  P.discover = function () {
-    return P.discoverSections().flatMap((group) => group.conversations);
+  P.discover = async function () {
+    const sections = await P.discoverSections();
+    return sections.flatMap((group) => group.conversations);
   };
 
   P.order = function (items, mode) {
