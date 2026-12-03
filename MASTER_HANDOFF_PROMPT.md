@@ -931,3 +931,30 @@ No `project.js` production change was made in this pass.
 - Source/install runtime byte parity was previously verified by matching Git blob hashes for all runtime files. Recheck after any production edit.
 - Next: inspect the full scanner call chain and adapter attachment-link consumers; design the snapshot identity contract and tests; then test scroll restoration; then design the staged collection-start transition. Continue the remaining file-by-file audit after these high-integrity paths.
 - Keep PR #1 draft and unmerged. Do not alter `main`, branch protections, root layout, or create a ZIP during this review stage.
+
+
+
+## 39. Scanner-to-export call-chain review (2026-12-03)
+
+### Confirmed data path
+The scanner identity and attachment-reference concern was traced through the current callers:
+
+1. `main.js:scanPage()` calls `scanner.deepScan()`.
+2. Its `onStep` hook calls `discoverDomAttachments()` on each visible snapshot.
+3. `deepScan()` deduplicates message segments by `segment.key`, but attachment discovery independently creates `messageRef` values from a source ID or the first 120 characters of message text.
+4. Attachment records are stored with the conversation and passed into archive analysis/export.
+5. `archive.js` preserves each segment's `messageRef` and attachment `messageRef/messageRefs`; it does not reconcile or repair mismatched references.
+
+Consequently, a scanner-only identity correction would not be sufficient. The message identity contract must be shared by segment extraction and attachment discovery for each observed DOM snapshot. Existing source IDs should remain authoritative; fallback identities must be stable across overlapping snapshots without conflating distinct repeated messages.
+
+### Existing test coverage gap
+- `tests/scanner.test.js` currently covers source ID/role/timestamp extraction, a stalled scan, and nested scroller selection.
+- It does not cover repeated text, overlapping scroll snapshots, virtualized node reuse, throwing hooks, or scroll restoration.
+- `tests/adapters.test.js` currently covers API-parser absence and malformed URL decoding. It does not test attachment-to-message identity when two messages have identical text prefixes.
+- `tests/project.test.js` covers queue transitions and several storage-write failures, but it does not test the `begin()` clear-records-then-save-state failure window described in section 38.
+
+### Collection start call path
+`main.js:startProjectCollection()` performs a URL safety check and then delegates to `project.begin()`. The latter performs the destructive IndexedDB clear before persisting the new Chrome-storage queue. There is no separate staging/commit marker in the current flow. This confirms the failure window is reachable from the user-facing project-collection action, not an unused helper.
+
+### Next implementation gate
+Do not patch identity using a simple counter or remove deduplication. First add a deterministic snapshot-reconciliation test harness that simulates the sequence of visible message windows returned by repeated `extractSegments()` calls. The tests must distinguish overlap from a genuinely new repeated message and explicitly expose cases that remain ambiguous without source metadata. Then make the same identity mapping available to attachment discovery. Separately add exception-path scroll-restoration tests and `begin()` failure-injection tests before changing either production path.
