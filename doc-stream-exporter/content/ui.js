@@ -124,6 +124,7 @@
   UI.buildPanel = function (handlers) {
     const body = h('div', { class: 'body' },
       h('button', { class: 'btn primary', text: 'Collect project conversations…', onclick: handlers.project }),
+      h('button', { class: 'btn', text: 'Resume paused collection', disabled: true, onclick: handlers.resume }),
       h('button', { class: 'btn', text: 'Export this conversation', onclick: handlers.whole }),
       h('button', { class: 'btn', text: 'Target an area…', onclick: handlers.target }),
       h('button', { class: 'btn', text: 'Browse page sections…', onclick: handlers.browse }),
@@ -154,6 +155,11 @@
     panel.style.display = 'none'; // Opened on demand from the Chrome toolbar action.
     UI.root.append(panel);
     UI.panel = panel;
+    UI.resumeButton = body.querySelectorAll('button')[1];
+  };
+
+  UI.setResumeEnabled = function (enabled) {
+    if (UI.resumeButton) UI.resumeButton.disabled = !enabled;
   };
 
 
