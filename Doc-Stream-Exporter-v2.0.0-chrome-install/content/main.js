@@ -114,14 +114,6 @@
     } catch (_) { return false; }
   }
 
-  async function normalizeAttachmentBytes(value) {
-    if (value instanceof Uint8Array) return value;
-    if (value instanceof ArrayBuffer) return new Uint8Array(value);
-    if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    if (typeof Blob !== 'undefined' && value instanceof Blob) return new Uint8Array(await value.arrayBuffer());
-    throw new Error('Attachment downloader returned an unsupported or empty byte format.');
-  }
-
   async function waitForConversationReady(timeoutMs) {
     const started = Date.now();
     const timeout = timeoutMs || 20000;
@@ -182,11 +174,11 @@
         const attachment = Object.assign({}, source, { status: 'not-downloaded', data: null, filePath: null });
         try {
           const result = await DSX.downloadAttachment(source);
-          attachment.data = await normalizeAttachmentBytes(result && result.bytes);
+          attachment.data = await DSX.normalizeBinary(result && result.bytes);
           attachment.size = attachment.data.byteLength;
           attachment.mime = attachment.mime || (result && result.mime) || '';
           attachment.status = 'downloaded';
-          attachment.filePath = 'attachments/' + String(i + 1).padStart(3, '0') + '-' + DSX.sanitizeFilename(attachment.name, 'file');
+          attachment.filePath = DSX.attachmentPath(i, attachment.name);
         } catch (error) {
           attachment.status = 'failed';
           attachment.error = error.message || String(error);
