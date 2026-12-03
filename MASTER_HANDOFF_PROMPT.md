@@ -532,3 +532,31 @@ A direct comparison showed that the checked-in `Doc-Stream-Exporter-v2.0.0-chrom
 - Push run **47060612760** for synced attachment-hardening head `afe9df17af191689569500e433b635c8474dbd2e` completed successfully. Dependency install, audit, syntax, tests, and install-package build all passed.
 - `62a54ecac916be344a6057dcb876eaa86cedfc4a` — added deterministic queue tests for failure progression, cancellation preserving queue records, and finish preserving export order. These tests use an isolated in-memory `chrome.storage.local` double; they do not exercise browser navigation or IndexedDB transactions.
 - Push run **47060749996** and PR run **47060755761** were found for this queue-test commit. Both were still in progress when this note was written. Poll the push run before marking the new queue tests green.
+
+
+---
+
+## 20. Queue input and lifecycle safeguards (2026-12-03)
+
+### Changes
+- `05f6c135522213825e11e7919ada3b8293bf39a2` — hardened `DSX.project.begin()`:
+  - rejects empty selections, malformed URLs, non-HTTPS URLs, credential-bearing URLs, duplicate conversation identities, and unsupported archive formats;
+  - canonicalizes selected conversation identity to origin + pathname, so query-string variants cannot create duplicate queue entries;
+  - completes all validation before clearing existing IndexedDB records, preventing invalid input from deleting an earlier archive.
+- The queue now rejects completion when there is no pending active item, ignores failure progression for terminal/non-running queue state, and refuses to mark a queue complete while selected conversations remain pending.
+- `1553d64b31efe4fc93fd7abeab4f707cc4270b0a` — added tests for duplicate URL rejection, insecure/malformed URL rejection, and refusing premature queue completion.
+- `4899380f08c893e776c94597d32aff6729d4eca9` — synchronized the updated authoritative `content/project.js` into the checked-in Chrome install folder.
+
+### Verification
+- Previous queue-test push run `47060749996` and PR run `47060755761` both completed successfully, including audit, syntax, tests, and package build.
+- The changes in this section are newer and are **not yet CI-verified**. Check the workflow runs for the current branch head before treating them as validated.
+- The validation tests stub `clearRecords()` to prove invalid input fails before destructive cleanup. They do not yet exercise a real IndexedDB transaction or browser reload recovery.
+
+### Remaining reliability work
+1. Confirm CI for this commit sequence and verify source/install-folder blob parity.
+2. Add queue persistence tests around IndexedDB read/write failures and the save-record/state-update boundary.
+3. Add explicit queue-resume protection for a reload after a conversation record is saved but before queue progress is committed; avoid repeated network downloads where possible.
+4. Review cancellation UX and ensure a cancelled queue cannot resume on page reload.
+5. Inspect ZIP entry naming/manifest/report consistency and then decide when one browser-test package is justified.
+
+Live ChatGPT sidebar markup, SPA navigation, and authenticated attachment access remain unverified until the official browser test.
