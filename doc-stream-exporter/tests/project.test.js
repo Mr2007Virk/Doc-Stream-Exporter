@@ -47,7 +47,7 @@ test('Gemini discovery accepts conversation routes and rejects unrelated app pag
   global.DSX = {};
   delete require.cache[require.resolve('../content/project.js')];
   const project = require('../content/project.js').project;
-  const items = project.discover();
+  const items = await project.discover();
   assert.equal(items.length, 2);
   assert.ok(items.every((item) => item.platform === 'Gemini'));
   assert.deepEqual(items.map((item) => item.title), ['Gemini conversation', 'Another conversation']);
