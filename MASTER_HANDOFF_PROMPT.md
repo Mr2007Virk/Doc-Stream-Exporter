@@ -719,3 +719,15 @@ This change removes the legacy API-based conversation parser. ChatGPT attachment
 - The 40-test suite passed before the latest project.js and adapters.js changes.
 - The queue failure-injection test, parser removal, project export integrity check, and archive-analysis addition require CI confirmation.
 - Latest known pending runs include `47071118267`, `47071142486`, `47071162660`; newer commits `22b466a...`, `9c5f89e...`, `f008e49...`, `0bd0a90...`, `6558b34...`, `a19cd3c...`, `b70cced...`, and `50ccd45...` trigger or supersede checks. Poll the newest relevant runs.
+
+
+---
+
+## 27. Queue transitions made persistence-safe (2026-12-03)
+
+Further queue review found that `failCurrent()`, `finish()`, and `cancel()` mutated the caller's state object before Chrome storage confirmed persistence. A storage write failure could therefore leave in-memory state appearing advanced or terminal when durable state was not.
+
+- `8c256070844fb058a4c10400df9fd78f6ff2fcca` now creates and persists next-state snapshots before mutating caller state for failure, finish, and cancellation transitions.
+- `9f67b5e51e2c35e0676502e8a7a05f67fc039478` syncs the source into the install package.
+- `c1f9d53c8ff453b6d2ad1078acc5c0466ef862ed` adds failure-injection coverage for a rejected storage write during `failCurrent()`.
+- These changes require CI confirmation. Keep the queue paused on uncertain persistence; do not advance or silently mark data complete.
