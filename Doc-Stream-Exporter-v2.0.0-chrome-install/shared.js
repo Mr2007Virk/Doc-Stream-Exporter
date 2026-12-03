@@ -9,6 +9,24 @@
   DSX.encodeUtf8 = (s) => enc.encode(s);
   DSX.decodeUtf8 = (b) => dec.decode(b);
 
+  /** Normalize supported browser binary containers without losing view offsets. */
+  DSX.normalizeBinary = async function (value) {
+    if (value instanceof Uint8Array) return new Uint8Array(value);
+    if (value instanceof ArrayBuffer) return new Uint8Array(value.slice(0));
+    if (ArrayBuffer.isView(value)) {
+      return new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+    }
+    if (typeof Blob !== 'undefined' && value instanceof Blob) return new Uint8Array(await value.arrayBuffer());
+    throw new TypeError('Attachment downloader returned no supported binary data.');
+  };
+
+  /** Stable, collision-free attachment path within one conversation archive. */
+  DSX.attachmentPath = function (index, name) {
+    const n = Number(index);
+    if (!Number.isInteger(n) || n < 0) throw new TypeError('Attachment index must be a non-negative integer.');
+    return 'attachments/' + String(n + 1).padStart(3, '0') + '-' + DSX.sanitizeFilename(name, 'file');
+  };
+
   DSX.sanitizeFilename = function (name, fallback) {
     let n = String(name == null ? '' : name)
       .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
