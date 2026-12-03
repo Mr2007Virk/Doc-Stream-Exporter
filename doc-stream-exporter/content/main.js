@@ -204,13 +204,10 @@
   DSX.ui.buildPanel({
     target: () => DSX.ui.startTarget(scanElement),
     browse: () => DSX.ui.browse(scanElement),
-    project: () => {
-      const groups = DSX.project.discoverSections();
+    project: async () => {
+      const groups = await DSX.project.discoverSections();
       if (!groups.length) { DSX.ui.toast('No conversation links found in the sidebar. Open or expand a sidebar section and retry.', 6500); return; }
-      DSX.ui.sectionPicker(groups, (selection, sectionName) => {
-        selection.section = sectionName;
-        startProjectCollection(selection);
-      });
+      DSX.ui.projectPicker(groups, startProjectCollection);
     },
     whole: exportWholeThread,
     archive: buildArchiveReview
