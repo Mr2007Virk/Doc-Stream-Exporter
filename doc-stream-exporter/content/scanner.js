@@ -54,11 +54,28 @@
   };
 
   S.findScrollableAncestor = function (el) {
-    let n = el;
-    while (n && n !== document.documentElement) {
-      const st = getComputedStyle(n);
-      if (/(auto|scroll|overlay)/.test(st.overflowY) && n.scrollHeight > n.clientHeight + 4) return n;
-      n = n.parentElement;
+    const isScrollable = (node) => {
+      if (!node || !node.scrollHeight || !node.clientHeight || node.scrollHeight <= node.clientHeight + 4) return false;
+      const style = g.getComputedStyle ? g.getComputedStyle(node) : getComputedStyle(node);
+      return /(auto|scroll|overlay)/.test(style.overflowY || '');
+    };
+
+    // Prefer a nested conversation scroller when the host places the actual
+    // message history inside <main> instead of making <main> itself scroll.
+    if (el && el.querySelectorAll) {
+      const nested = Array.from(el.querySelectorAll('*')).filter((node) =>
+        isScrollable(node) && node.querySelector(WRAPPER_SELECTOR)
+      );
+      if (nested.length) {
+        nested.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
+        return nested[0];
+      }
+    }
+
+    let node = el;
+    while (node && node !== document.documentElement) {
+      if (isScrollable(node)) return node;
+      node = node.parentElement;
     }
     return document.scrollingElement || document.documentElement;
   };
