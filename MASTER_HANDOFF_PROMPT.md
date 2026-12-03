@@ -247,3 +247,29 @@ Current known branch HEAD after these repairs: `68b4e2eb0669c260ab3a4b02e68e773b
 - Section grouping is heuristic and has not been validated against the user's live ChatGPT DOM.
 - Sidebar scrolling/virtualized discovery remains unimplemented.
 - Add tests for UI section-group integration and selection-order preview, not just grouping.
+
+
+---
+
+## 13. Async sidebar harvesting and picker integration (2026-12-03)
+
+Additional commits after the prior snapshot:
+- `340d159324d993a5a45316d6cd9db5962eb23047` — changed sidebar discovery to scroll candidate sidebar containers, harvest conversation links at each position, deduplicate by URL, and restore the original scroll position. Bounded at 160 scroll steps per root with short waits.
+- `45dfffa4e8bcd713567752fa9e5d5cc0537e57b0` — made the compatibility `discover()` wrapper await the asynchronous section scan and corrected the Gemini hostname regex.
+- `5b26f474d96ce92d938f0ac6726de87ee217c699` — wired the main panel's project action to await discovery and pass the section groups to the existing multi-section project picker. Removed the unnecessary second-picker assumption; the existing picker already renders sections, conversations, selection, and manual order.
+- `f054972ccab58cfeb36e8956f2aaabec0d7267f2` — updated discovery tests for asynchronous scanning.
+
+Current branch HEAD after these code commits: `f054972ccab58cfeb36e8956f2aaabec0d7267f2` (verify before continuing).
+
+### Current implementation state
+- Sidebar discovery now attempts to scroll the largest scrollable container inside each candidate sidebar root, harvesting conversation links at each step, deduplicating by URL, and restoring the previous scroll position.
+- Main panel awaits this scan before opening the existing section-aware selection/reorder UI.
+- The selection picker expects `label`, `conversations`; discovered groups now provide both `name` and `label`.
+- Checkbox changes update the manual export-order preview.
+
+### Important limitations still present
+- Scroll harvesting is heuristic. It chooses the largest scrollable descendant/root and is not yet proven against the user's live sidebar. It does not explicitly detect multiple independently scrollable subpanels or load-more buttons.
+- Folder entities are still not discovered separately. Project folder drill-down remains incomplete; the current Projects section contains conversation links that are present in the rendered sidebar, potentially only those from expanded folders.
+- Section classification remains heuristic and needs DOM fixtures plus live validation.
+- The project picker callback and async discovery must be verified by CI; do not infer green tests from source inspection alone.
+- The scanner's conversation-page completeness and attachment capture remain separate outstanding verification items.
