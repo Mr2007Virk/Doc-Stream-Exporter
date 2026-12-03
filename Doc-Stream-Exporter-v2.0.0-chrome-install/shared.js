@@ -236,7 +236,8 @@
 
       offset += lh.length + data.length;
     }
-    const cdSize = central.reduce((s, c) => s + c.length, 0);\n    if (cdSize > 0xffffffff) throw new RangeError('ZIP central directory exceeds the supported 4 GiB limit.');
+    const cdSize = central.reduce((s, c) => s + c.length, 0);
+    if (cdSize > 0xffffffff) throw new RangeError('ZIP central directory exceeds the supported 4 GiB limit.');
     const end = new Uint8Array(22);
     const ev = new DataView(end.buffer);
     ev.setUint32(0, 0x06054b50, true);
