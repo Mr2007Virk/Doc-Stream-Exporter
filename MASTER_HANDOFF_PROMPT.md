@@ -751,3 +751,16 @@ Further queue review found that `failCurrent()`, `finish()`, and `cancel()` muta
 - The latest test log reports **43 passed, 0 failed, 0 skipped**.
 - This confirms automated checks and the checked-in source/install-package parity at that head. It does not prove live ChatGPT sidebar, long-conversation, or authenticated attachment behavior.
 - PR #1 remains open, draft, unmerged, and mergeable. Do not merge as part of this work stage.
+
+
+---
+
+## 30. Classification score wording corrected (2026-12-03)
+
+The archive classifier previously exposed a numeric heuristic value as `confidence`. That wording could be mistaken for a calibrated probability or validated model confidence. The score is only a deterministic heuristic based on text length and keyword signals.
+
+- `45ef4f2edad3e1d9a4482afb9eccec03a60b32bd` renames output fields to `heuristicScore`.
+- `6a370ea33a05345d75192135753d3ff53bd8ec6a` changes the review UI label to “Heuristic score”.
+- `df79798a8ccee2ee10736cae058448e453882f1e` updates the test to assert the old confidence field is absent.
+- `ea0dffb4273542c9020c8cd6409b82386a0b8f1f` and `e9b4cca64e5f414d9eaf1483d10b1add16f28e20` sync the source files into the install folder.
+- CI pending for these changes.
