@@ -822,3 +822,13 @@ The user can now manually inspect/load the affected conversation and resume the 
 
 ### Updated CI note
 The first two workflows after adding pause logic failed at package build because source and install-folder files were intentionally out of sync at those intermediate commits. The synchronized head and resume-control changes are being checked by newer workflows; confirm the latest run before calling this stage green.
+
+
+### 33B. Resume-control CI regression caught and corrected (2026-12-03)
+
+The first resume-control implementation caused the UI smoke test to fail because the test loads `main.js` with a minimal DSX stub that does not include `DSX.project`. The production extension loads the project module, but the bootstrap assumed it was always present.
+
+- Failure: run `47073597959` — 47 passed, 1 failed. The failing UI smoke test threw while reading `DSX.project.getState`.
+- `c51b8b5785bf4d288e9a7b2f9e8ca38f6572ea16` now guards collection bootstrap when the project module is absent, preserving isolated UI tests and partial module loading.
+- `7818af86bdbed70d44ef7ed9898c8bda8afc1e6f` syncs the correction into the install folder.
+- This regression was mine: I added a new startup dependency without updating the UI smoke-test environment assumptions. It is corrected in source and package; CI for the synchronized correction is pending.
