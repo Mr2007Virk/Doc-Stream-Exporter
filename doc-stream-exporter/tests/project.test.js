@@ -351,3 +351,36 @@ test('finish refuses to complete a queue that still has pending conversations', 
     global.chrome = previousChrome;
   }
 });
+
+
+test('completeCurrent does not advance in-memory queue when Chrome state persistence fails', async () => {
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const state = {
+    status: 'running', index: 0,
+    conversations: [{ url: 'https://chatgpt.com/c/one', title: 'One', exportOrder: 1, status: 'pending', error: null }]
+  };
+  let saved = null;
+  let shouldFail = true;
+  const originalSave = project.saveRecord;
+  const originalSet = project.setState;
+  project.saveRecord = async (record) => { saved = record; };
+  project.setState = async (next) => {
+    if (shouldFail) throw new Error('simulated chrome.storage failure');
+    return next;
+  };
+  try {
+    await assert.rejects(project.completeCurrent(state, { segments: [{ text: 'captured' }] }), /simulated chrome.storage failure/);
+    assert.ok(saved, 'IndexedDB save was attempted before state persistence');
+    assert.equal(state.index, 0);
+    assert.equal(state.conversations[0].status, 'pending');
+    shouldFail = false;
+    await project.completeCurrent(state, saved);
+    assert.equal(state.index, 1);
+    assert.equal(state.conversations[0].status, 'complete');
+  } finally {
+    project.saveRecord = originalSave;
+    project.setState = originalSet;
+  }
+});
