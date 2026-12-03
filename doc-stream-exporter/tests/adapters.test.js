@@ -28,7 +28,7 @@ test('attachment discovery tolerates malformed percent-encoding in visible file 
   try {
     const found = adapters.discoverDomAttachments(dom.window.document.querySelector('main'));
     assert.equal(found.length, 1);
-    assert.match(found[0].url, /bad%ZZ\\.pdf$/);
+    assert.ok(found[0].url.endsWith('/bad%ZZ.pdf'));
   } finally {
     global.document = previousDocument;
     global.location = previousLocation;
