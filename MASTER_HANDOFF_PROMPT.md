@@ -974,3 +974,50 @@ The source and install scanner files were written with the same Git blob content
 
 ### Remaining priority
 The message-key collision and attachment-reference reconciliation are still unresolved. Do not confuse this scroll-restoration correction with a fix to message identity or capture completeness.
+
+
+
+## 41. Scroll-restoration correction and CI confirmation (2026-12-03)
+
+### Production correction and regression test
+The scanner's scroll-and-harvest phase is now protected by `try/finally`, so the original scroll position is restored even if expansion, harvesting, attachment discovery, or a progress hook throws.
+
+Commits:
+- `830912cf86b2701b446fcb29ba632f6732c9a3d3` — exception-safe scroll restoration in the source scanner.
+- `f8242e2e0ff5ece589e9e7c29788605b85b6e372` — synchronized scanner into the checked-in install copy.
+- `35a6db245e954ed19f43a4c98caaaa3e704a0dea` — regression test injects an `onStep` failure and asserts that the original scroll position is restored and the original error propagates.
+
+### CI result update
+Workflow run `47096361068` has now completed successfully. The GitHub Actions job reports all eight workflow steps successful:
+1. Dependency installation
+2. Dependency audit
+3. JavaScript syntax check
+4. Automated tests
+5. Installation-package build
+6–8. Workflow setup, checkout, and completion steps
+
+This supersedes the earlier in-progress status recorded in WORK-12 and the pending-validation note in section 40. The run's job result is confirmed as successful; do not infer live Chrome behavior or full project-wide byte parity from CI alone. Live browser behavior remains unverified.
+
+### Remaining scanner issue
+The fallback message identity collision remains unresolved. The adapter still independently derives attachment references from a 120-character text prefix. Do not treat scroll restoration as a correction to message identity or attachment association.
+
+
+## 42. Collection-start data-safety risk — next implementation gate (2026-12-03)
+
+A fresh read of `doc-stream-exporter/content/project.js` confirms that `P.begin()` still:
+1. Validates the selection.
+2. Calls `P.clearRecords()` for the selected URLs.
+3. Builds and persists the new queue with `P.setState()`.
+
+Therefore, a Chrome storage failure after the IndexedDB deletion can still leave the previous queue state while deleting overlapping records from the previous archive. This is the same confirmed failure window documented in sections 38–39; it has not yet been corrected.
+
+**No production change has been made to `P.begin()`.** Do not merely reverse the two writes: that creates a different partial-transition risk. First add failure-injection tests and define a staged/transactional transition that keeps the previous committed archive readable until the new collection is safely committed.
+
+Next steps:
+1. Inspect the existing project test harness and storage/IndexedDB mocks.
+2. Add tests for IndexedDB clear failure, Chrome storage write failure, reload/recovery between transition stages, and overlapping previously saved URLs.
+3. Design a backward-compatible staged transition and prove the old archive remains readable on every failed stage.
+4. Implement only after the tests demonstrate the intended invariants.
+5. Re-run tests, audit, syntax checks, package build, and source/install parity; then record the actual commit and CI result here.
+
+The scanner identity/reconciliation issue remains a separate high-priority correctness task and must not be considered resolved by the scroll-restoration work.
