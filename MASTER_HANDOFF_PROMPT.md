@@ -288,3 +288,10 @@ Repairs:
 - `52d9deb12b8db030e9e1a6ca86e2ea1fcacc7503` — updated the Gemini test to await discovery.
 
 Latest known code commit: `52d9deb12b8db030e9e1a6ca86e2ea1fcacc7503`. CI must be checked again; no green result is yet confirmed for this fix.
+
+
+### Latest follow-up
+- `14c7e4a697e16bcc076ffafd43fb11acf85b0779` — improved fallback section-heading detection by checking preceding siblings at each ancestor level, which better handles nested sidebar markup.
+- Current latest code commit at this note: `14c7e4a697e16bcc076ffafd43fb11acf85b0779`.
+- CI run `47054014206` (for the prior repair/doc snapshot) passed audit and syntax; tests were still running at last check.
+- CI run `47054052195` (for the latest code commit) was queued/in progress; no final result confirmed.
