@@ -361,6 +361,20 @@
     return state;
   };
 
+  P.pause = async function (state, reason) {
+    if (!state || state.status !== 'running') throw new Error('Only a running collection can be paused.');
+    const nextState = Object.assign({}, state, {
+      status: 'paused',
+      pauseReason: String(reason || 'Collection paused because capture completeness could not be verified.'),
+      pausedAt: new Date().toISOString(),
+      conversations: (state.conversations || []).map((item) => Object.assign({}, item)),
+      errors: (state.errors || []).slice()
+    });
+    await P.setState(nextState);
+    Object.assign(state, nextState);
+    return state;
+  };
+
   P.cancel = async function () {
     const state = await P.getState();
     if (state) {
