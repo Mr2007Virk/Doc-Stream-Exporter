@@ -849,3 +849,16 @@ CI for the attachment-decoding fix is pending. Do not claim the fix green until 
 
 ### Scanner audit finding to address next
 The scanner's fallback message key is currently only the first 120 characters of text when no source message ID exists. Two distinct messages with identical opening text can therefore collapse into one record during virtualized scanning. This is a real data-integrity risk; do not treat missing-ID warnings as sufficient protection. Investigate a position/overlap-aware fallback that preserves repeated messages without multiplying overlap duplicates, and add regression tests before changing the identity strategy.
+
+
+## 35. Recovery-failure pause state made durable (2026-12-03)
+
+A further review of queue recovery found that several error paths displayed “paused” guidance but did not actually persist the paused state. In particular, if IndexedDB lookup failed while checking whether the active conversation had already been saved, the queue could remain marked `running`; a reload would automatically retry it. Similar misleading messaging existed when the catch-path recovery lookup or queue-state update failed.
+
+Correction:
+- Added a shared `pauseAfterRecoveryFailure()` path that calls the queue's durable pause method before enabling the resume control.
+- Applied it to the initial saved-record verification failure, catch-path IndexedDB verification failure, and failure to advance queue state after finding an already-saved record.
+- If reading state or persisting the pause itself fails, the UI now says a durable pause could not be confirmed rather than claiming it succeeded.
+- Updated the source and checked-in install copy together.
+
+CI for this correction is pending. This is a defensive state-transition fix; IndexedDB fault injection and real browser interruption testing are still required.
