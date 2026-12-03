@@ -44,3 +44,14 @@ test('review is required and automatic deletion remains disabled', () => {
   assert.equal(result.review.automaticDeletion, false);
   assert.equal(result.review.sourceOrderPreserved, true);
 });
+
+
+test('attachment export metadata preserves download status, failure reason and archive path', () => {
+  const result = archive.analyze([], { attachments: [
+    { name: 'good.pdf', source: 'dom', status: 'downloaded', size: 12, filePath: 'attachments/001-good.pdf' },
+    { name: 'locked.pdf', source: 'dom', status: 'failed', error: 'HTTP 403', size: 0 }
+  ] });
+  assert.deepEqual(result.metadata.attachments.map((item) => item.status), ['downloaded', 'failed']);
+  assert.equal(result.metadata.attachments[0].filePath, 'attachments/001-good.pdf');
+  assert.equal(result.metadata.attachments[1].error, 'HTTP 403');
+});
