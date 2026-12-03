@@ -1,9 +1,13 @@
-/* Project sidebar discovery and user-controlled collection order. */
+/* Project sidebar discovery and resumable, user-ordered collection. */
 (function (g) {
   'use strict';
   const DSX = g.DSX;
   const P = (DSX.project = {});
-  const CONVERSATION_PATH = /\/(?:c|app\/[^/]+\/chats|chat)\/[^/?#]+/i;
+  const CHATGPT_CONVERSATION_PATH = /^\/c\/[^/]+\/?$/i;
+  const GEMINI_CONVERSATION_PATH = /^\/app\/[^/]+(?:\/.*)?$/i;
+  const STATE_KEY = 'dsx_project_collection_v1';
+  const DB_NAME = 'dsx_project_archive_v1';
+  const STORE_NAME = 'records';
 
   function cleanLabel(anchor) {
     const text = (anchor.innerText || anchor.textContent || '').replace(/\s+/g, ' ').trim();
@@ -15,7 +19,9 @@
     if (!anchor || !anchor.href || anchor.closest('#dsx-host')) return false;
     let url;
     try { url = new URL(anchor.href, location.href); } catch (_) { return false; }
-    if (url.origin !== location.origin) return false;\n    const isGemini = /gemini\\.google\\.com$/.test(location.hostname);\n    if (!(isGemini ? GEMINI_CONVERSATION_PATH : CHATGPT_CONVERSATION_PATH).test(url.pathname)) return false;
+    if (url.origin !== location.origin) return false;
+    const isGemini = /gemini\.google\.com$/i.test(location.hostname);
+    if (!(isGemini ? GEMINI_CONVERSATION_PATH : CHATGPT_CONVERSATION_PATH).test(url.pathname)) return false;
     if (url.href.split('#')[0] === location.href.split('#')[0]) return false;
     return true;
   }
@@ -25,33 +31,143 @@
     const rootSet = new Set();
     roots.forEach((root) => {
       if (root.closest('#dsx-host')) return;
-      // Prefer outer navigation containers but avoid scanning the same subtree twice.
       if (!Array.from(rootSet).some((existing) => existing.contains(root))) rootSet.add(root);
     });
     const found = new Map();
-    rootSet.forEach((root) => {
-      root.querySelectorAll('a[href]').forEach((anchor) => {
-        if (!isConversationLink(anchor)) return;
-        const url = new URL(anchor.href);
-        const href = url.origin + url.pathname;
-        const label = cleanLabel(anchor) || 'Untitled conversation';
-        if (!found.has(href)) found.set(href, {
-          id: href,
-          url: href,
-          title: label,
-          source: 'sidebar',
-          platform: /gemini\.google\.com$/.test(location.hostname) ? 'Gemini' : 'ChatGPT'
-        });
+    rootSet.forEach((root) => root.querySelectorAll('a[href]').forEach((anchor) => {
+      if (!isConversationLink(anchor)) return;
+      const url = new URL(anchor.href);
+      const href = url.origin + url.pathname;
+      if (!found.has(href)) found.set(href, {
+        id: href, url: href, title: cleanLabel(anchor) || 'Untitled conversation',
+        source: 'sidebar', platform: /gemini\.google\.com$/i.test(location.hostname) ? 'Gemini' : 'ChatGPT'
       });
-    });
+    }));
     return Array.from(found.values());
   };
 
   P.order = function (items, mode) {
     const copy = items.slice();
     if (mode === 'title') copy.sort((a, b) => a.title.localeCompare(b.title));
-    // Sidebar order is the only reliable default without inventing unavailable dates.
     return copy;
+  };
+
+  function openDb() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(STORE_NAME)) request.result.createObjectStore(STORE_NAME, { keyPath: 'url' });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('Could not open the project archive database.'));
+    });
+  }
+
+  P.saveRecord = async function (record) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(record);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error || new Error('Could not save conversation data.')); };
+      tx.onabort = () => { db.close(); reject(tx.error || new Error('Conversation save was interrupted.')); };
+    });
+  };
+
+  P.getRecords = async function (urls) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const records = [];
+      let remaining = urls.length;
+      if (!remaining) { db.close(); resolve(records); return; }
+      urls.forEach((url, index) => {
+        const req = store.get(url);
+        req.onsuccess = () => {
+          if (req.result) records[index] = req.result;
+          if (--remaining === 0) { db.close(); resolve(records.filter(Boolean)); }
+        };
+        req.onerror = () => { db.close(); reject(req.error || new Error('Could not read saved conversation data.')); };
+      });
+    });
+  };
+
+  P.clearRecords = async function (urls) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      urls.forEach((url) => store.delete(url));
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error || new Error('Could not clear the previous project archive.')); };
+    });
+  };
+
+  P.getState = async function () {
+    const result = await chrome.storage.local.get(STATE_KEY);
+    return result[STATE_KEY] || null;
+  };
+
+  P.setState = async function (state) {
+    await chrome.storage.local.set({ [STATE_KEY]: state });
+  };
+
+  P.clearState = async function () {
+    await chrome.storage.local.remove(STATE_KEY);
+  };
+
+  P.begin = async function (selection) {
+    const conversations = selection.conversations.map((item, index) => ({
+      id: item.id || item.url, url: item.url, title: item.title || 'Untitled conversation', exportOrder: index + 1,
+      status: 'pending', error: null
+    }));
+    await P.clearRecords(conversations.map((item) => item.url));
+    const state = {
+      version: 1, status: 'running', format: selection.format || 'structured',
+      startedAt: new Date().toISOString(), conversations, index: 0, errors: []
+    };
+    await P.setState(state);
+    return state;
+  };
+
+  P.current = function (state) {
+    return state && state.conversations ? state.conversations[state.index] || null : null;
+  };
+
+  P.completeCurrent = async function (state, record) {
+    const current = P.current(state);
+    if (!current) throw new Error('There is no active conversation in this collection.');
+    await P.saveRecord(Object.assign({}, record, { url: current.url, title: current.title, exportOrder: current.exportOrder }));
+    current.status = 'complete';
+    current.error = null;
+    state.index += 1;
+    await P.setState(state);
+    return state;
+  };
+
+  P.failCurrent = async function (state, error) {
+    const current = P.current(state);
+    if (!current) return state;
+    current.status = 'failed';
+    current.error = String(error || 'Unknown capture error');
+    state.errors.push({ url: current.url, title: current.title, error: current.error });
+    state.index += 1;
+    await P.setState(state);
+    return state;
+  };
+
+  P.finish = async function (state) {
+    state.status = 'complete';
+    state.completedAt = new Date().toISOString();
+    await P.setState(state);
+    return state;
+  };
+
+  P.cancel = async function () {
+    const state = await P.getState();
+    if (state) { state.status = 'cancelled'; await P.setState(state); }
+    return state;
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = DSX;
