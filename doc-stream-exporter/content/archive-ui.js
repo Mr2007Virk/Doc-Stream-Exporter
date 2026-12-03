@@ -27,7 +27,7 @@
     };
     const projectGroup = makeGroup('Project archive · priority review', result.projectArchive.items, chosen,
       (x) => 'p:' + x.sectionRef,
-      (x) => x.evidence + ' — ' + x.reason + ' Confidence: ' + x.confidence);
+      (x) => x.evidence + ' — ' + x.reason + ' Heuristic score: ' + x.heuristicScore);
     const knowledgeGroup = makeGroup('Personal knowledge · review candidates', result.personalKnowledgeArchive.items, knowledgeChosen,
       (_, i) => 'k:' + i,
       (x) => x.statement + ' (from section ' + x.sectionRef + ')');
