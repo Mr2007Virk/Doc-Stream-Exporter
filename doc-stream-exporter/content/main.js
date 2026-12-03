@@ -23,42 +23,16 @@
     }
   }
 
-  async function exportViaApi() {
-    const adapter = DSX.getAdapter();
-    const prog = DSX.ui.progress('Reading conversation…');
-    try {
-      const conv = await adapter.fetchConversation();
-      prog.close();
-      const segments = conv.segments.map((s, i) => Object.assign({}, s, { id: s.id || s.messageId || i + 1, order: i + 1 }));
-      DSX.ui.openExport({ segments, attachments: conv.attachments, capture: { complete: null, reason: 'api_active_path', segmentCount: segments.length, attachmentCount: conv.attachments.length, missingMessageIdCount: segments.filter((s) => !s.messageId).length, missingTimestampCount: segments.filter((s) => !s.timestamp).length, warnings: ['The API parser follows the active message path; alternate conversation branches may not be included.'].concat(segments.some((s) => !s.timestamp) ? ['Some messages have no source timestamp; captured order is retained.'] : []) }, title: conv.title || pageTitle(), sourceUrl: location.href });
-    } catch (e) {
-      prog.close();
-      DSX.ui.toast(e.message + ' Falling back to scanning the page.', 6000);
-      exportWholeThread();
-    }
-  }
-
   async function buildArchiveReview() {
     const prog = DSX.ui.progress('Building archive review…');
     try {
-      const adapter = DSX.getAdapter();
-      let segments;
-      let capture = null;
-      let attachments = [];
-      if (adapter && adapter.fetchConversation) {
-        const conv = await adapter.fetchConversation();
-        segments = conv.segments.map((s, i) => Object.assign({}, s, { id: s.id || s.messageId || i + 1, order: i + 1 }));
-        attachments = conv.attachments || [];
-        capture = { complete: null, reason: 'api_active_path', segmentCount: segments.length, attachmentCount: attachments.length, missingMessageIdCount: segments.filter((s) => !s.messageId).length, missingTimestampCount: segments.filter((s) => !s.timestamp).length, warnings: ['The API parser follows the active message path; alternate conversation branches may not be included.'].concat(segments.some((s) => !s.timestamp) ? ['Some messages have no source timestamp; captured order is retained.'] : []) };
-      } else {
-        const root = document.querySelector('main') || document.body;
-        const scan = await DSX.scanner.deepScan(root, {
-          onStep: (r) => DSX.discoverDomAttachments(r)
-        });
-        segments = scan.segments;
-        attachments = scan.attachments || [];
-        capture = scan.capture || null;
-      }
+      const root = document.querySelector('main') || document.body;
+      const scan = await DSX.scanner.deepScan(root, {
+        onStep: (r) => DSX.discoverDomAttachments(r)
+      });
+      const segments = scan.segments;
+      const attachments = scan.attachments || [];
+      const capture = scan.capture || null;
       const result = DSX.archive.analyze(segments, {
         title: pageTitle(),
         sourceUrl: location.href,
@@ -83,7 +57,11 @@
   DSX.ui.buildPanel({
     target: () => DSX.ui.startTarget(scanElement),
     browse: () => DSX.ui.browse(scanElement),
-    api: exportViaApi,
+    project: () => {
+      const items = DSX.project.discover();
+      if (!items.length) { DSX.ui.toast('No project conversation links found in the visible sidebar. Expand the project conversation list and retry.', 6500); return; }
+      DSX.ui.projectPicker(items, (selection) => DSX.ui.toast('Selected ' + selection.conversations.length + ' conversations in your chosen order. Navigation and combined capture are being implemented next.', 6000));
+    },
     whole: exportWholeThread,
     archive: buildArchiveReview
   });
