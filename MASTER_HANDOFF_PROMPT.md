@@ -704,3 +704,18 @@ This change removes the legacy API-based conversation parser. ChatGPT attachment
 - `47070800603` and `47070839245` passed all eight checks after queue-recovery source/package sync.
 - `47070779393` failed because it tested the source main.js change before the install-folder sync commit; the subsequent synchronized run passed.
 - Runs `47070905538`, `47070938377`, `47070964496`, `47071118267`, `47071142486`, and `47071162660` need final status polling. Do not report them as passed until confirmed.
+
+
+---
+
+## 26. Project export completeness and archive-analysis output (2026-12-03)
+
+- `b70cced09c37693f2502f9818630acce940ea5cd` adds a pre-export integrity check: every conversation marked complete in queue state must have a matching IndexedDB record. If records are missing, export stops with the affected titles rather than silently omitting them.
+- The project manifest now records verified completed/failed counts and derives failed-conversation details from the queue's conversation entries rather than relying only on a secondary error list.
+- The project ZIP now includes `archive-analysis.json`, containing per-conversation P1-P4 heuristic classifications and separate user-authored personal-knowledge candidates. The output explicitly labels the method as keyword heuristics, not semantic AI, and requests review.
+- `50ccd45073bc467c59559b4ab5e8d2f47be7c740` syncs main.js into the install folder.
+
+### Validation
+- The 40-test suite passed before the latest project.js and adapters.js changes.
+- The queue failure-injection test, parser removal, project export integrity check, and archive-analysis addition require CI confirmation.
+- Latest known pending runs include `47071118267`, `47071142486`, `47071162660`; newer commits `22b466a...`, `9c5f89e...`, `f008e49...`, `0bd0a90...`, `6558b34...`, `a19cd3c...`, `b70cced...`, and `50ccd45...` trigger or supersede checks. Poll the newest relevant runs.
