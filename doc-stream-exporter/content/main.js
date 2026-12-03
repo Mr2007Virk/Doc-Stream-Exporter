@@ -1,20 +1,25 @@
-/* Bootstrap: wires the panel buttons to the scan flows and opens the export dialog. */
+/* Bootstrap: single-conversation export and visible-page project collection. */
 (function (g) {
   'use strict';
   const DSX = g.DSX;
   if (g.__dsxInstalled) return;
   g.__dsxInstalled = true;
+  let projectRunning = false;
 
   const pageTitle = () =>
     document.title.replace(/\s*[-|\u2013]\s*(ChatGPT|Gemini|Google Gemini)\s*$/i, '').replace(/^(ChatGPT|Gemini)$/i, '').trim() || 'conversation';
 
+  async function scanPage(root, progress) {
+    return DSX.scanner.deepScan(root, {
+      onStep: (r) => DSX.discoverDomAttachments(r),
+      onProgress: (p) => progress && progress(p)
+    });
+  }
+
   async function scanElement(root) {
     const prog = DSX.ui.progress('Reading the page…');
     try {
-      const res = await DSX.scanner.deepScan(root, {
-        onStep: (r) => DSX.discoverDomAttachments(r),
-        onProgress: (p) => prog.update(null, `${p.segments} sections, ${p.attachments} files found…`)
-      });
+      const res = await scanPage(root, (p) => prog.update(null, p.segments + ' sections, ' + p.attachments + ' files found…'));
       prog.close();
       DSX.ui.openExport({ segments: res.segments, attachments: res.attachments, capture: res.capture, title: pageTitle(), sourceUrl: location.href });
     } catch (e) {
@@ -26,19 +31,10 @@
   async function buildArchiveReview() {
     const prog = DSX.ui.progress('Building archive review…');
     try {
-      const root = document.querySelector('main') || document.body;
-      const scan = await DSX.scanner.deepScan(root, {
-        onStep: (r) => DSX.discoverDomAttachments(r)
-      });
-      const segments = scan.segments;
-      const attachments = scan.attachments || [];
-      const capture = scan.capture || null;
-      const result = DSX.archive.analyze(segments, {
-        title: pageTitle(),
-        sourceUrl: location.href,
-        capture,
-        attachmentCount: attachments.length,
-        attachments
+      const scan = await scanPage(document.querySelector('main') || document.body);
+      const result = DSX.archive.analyze(scan.segments, {
+        title: pageTitle(), sourceUrl: location.href, capture: scan.capture,
+        attachmentCount: scan.attachments.length, attachments: scan.attachments
       });
       prog.close();
       DSX.archive.openReview(result);
@@ -48,9 +44,153 @@
     }
   }
 
+  function downloadProjectZip(entries, name) {
+    const bytes = DSX.makeZip(entries.map((entry) => ({
+      name: entry.name,
+      data: entry.data instanceof Uint8Array ? entry.data : DSX.encodeUtf8(String(entry.data))
+    })));
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = name;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  async function exportProject(state) {
+    const records = await DSX.project.getRecords(state.conversations.filter((c) => c.status === 'complete').map((c) => c.url));
+    const entries = [];
+    const manifest = {
+      schemaVersion: 1, title: 'ChatGPT / Gemini project archive',
+      createdAt: state.startedAt, completedAt: state.completedAt,
+      exportOrder: state.conversations.map((c) => ({ order: c.exportOrder, title: c.title, url: c.url, status: c.status, error: c.error || null })),
+      failedConversations: state.errors,
+      captureMethod: 'Rendered page scanning; only content and files accessible in the browser were captured.'
+    };
+    entries.push({ name: 'project-manifest.json', data: JSON.stringify(manifest, null, 2) });
+    const combined = [];
+    for (const record of records.sort((a, b) => a.exportOrder - b.exportOrder)) {
+      const prefix = String(record.exportOrder).padStart(3, '0');
+      const safe = DSX.sanitizeFilename(record.title, 'conversation');
+      const folder = 'conversations/' + prefix + '-' + safe;
+      const text = DSX.buildBody({ title: record.title, sourceUrl: record.url, segments: record.segments || [] });
+      combined.push(text);
+      entries.push({ name: folder + '/conversation.txt', data: text });
+      entries.push({ name: folder + '/conversation.json', data: JSON.stringify({
+        title: record.title, sourceUrl: record.url, exportOrder: record.exportOrder,
+        capturedAt: record.capturedAt, segments: record.segments, capture: record.capture,
+        attachments: (record.attachments || []).map((a) => ({
+          name: a.name, mime: a.mime, size: a.size, status: a.status || 'not-downloaded',
+          error: a.error || null, messageId: a.messageId || null, messageIds: a.messageIds || [],
+          messageRef: a.messageRef || null, messageRefs: a.messageRefs || [], filePath: a.filePath || null
+        }))
+      }, null, 2) });
+      (record.attachments || []).forEach((attachment) => {
+        if (attachment.data && attachment.filePath) entries.push({ name: folder + '/' + attachment.filePath, data: attachment.data });
+      });
+    }
+    if (state.format === 'combined') entries.push({ name: 'combined-project-conversations.txt', data: combined.join('\n\n' + '='.repeat(72) + '\n\n') });
+    entries.push({ name: 'COLLECTION-REPORT.txt', data: [
+      'Project collection report', 'Completed: ' + records.length + ' of ' + state.conversations.length,
+      'Failed: ' + state.errors.length, '', ...state.conversations.map((c) => c.exportOrder + '. ' + c.title + ' — ' + c.status + (c.error ? ' — ' + c.error : ''))
+    ].join('\n') });
+    downloadProjectZip(entries, 'project-archive_' + DSX.timestamp() + '.zip');
+    DSX.ui.toast('Project archive created: ' + records.length + ' captured, ' + state.errors.length + ' failed.', 8000);
+  }
+
+  function safeConversationUrl(item) {
+    try {
+      const url = new URL(item.url);
+      return url.protocol === 'https:' && url.origin === location.origin &&
+        (/chatgpt\.com$|chat\.openai\.com$/.test(url.hostname) ? /^\/c\/[^/]+\/?$/.test(url.pathname) :
+          /gemini\.google\.com$/.test(url.hostname) && /^\/app\/[^/]+(?:\/.*)?$/.test(url.pathname));
+    } catch (_) { return false; }
+  }
+
+  async function continueProjectCollection() {
+    if (projectRunning || !g.chrome || !chrome.storage || !chrome.storage.local) return;
+    const state = await DSX.project.getState();
+    if (!state || state.status !== 'running') return;
+    projectRunning = true;
+    try {
+      const current = DSX.project.current(state);
+      if (!current) {
+        await DSX.project.finish(state);
+        await exportProject(state);
+        projectRunning = false;
+        return;
+      }
+      if (!safeConversationUrl(current)) {
+        await DSX.project.failCurrent(state, 'Conversation URL failed the safety check; it was not opened.');
+        projectRunning = false;
+        await continueProjectCollection();
+        return;
+      }
+      const here = new URL(location.href);
+      const target = new URL(current.url);
+      if (here.origin + here.pathname !== target.origin + target.pathname) {
+        location.assign(current.url);
+        return;
+      }
+
+      const progress = DSX.ui.progress('Collecting project conversations…');
+      progress.update(null, 'Conversation ' + current.exportOrder + ' of ' + state.conversations.length + ': ' + current.title);
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      const root = document.querySelector('main') || document.querySelector('[role="main"]') || document.body;
+      const scan = await scanPage(root, (p) => progress.update(null, current.title + ' — ' + p.segments + ' sections, ' + p.attachments + ' files'));
+      const attachments = [];
+      for (let i = 0; i < scan.attachments.length; i++) {
+        const source = scan.attachments[i];
+        const attachment = Object.assign({}, source, { status: 'not-downloaded', data: null, filePath: null });
+        try {
+          const result = await DSX.downloadAttachment(source);
+          attachment.data = result.bytes;
+          attachment.size = result.bytes.length;
+          attachment.mime = attachment.mime || result.mime || '';
+          attachment.status = 'downloaded';
+          attachment.filePath = 'attachments/' + String(i + 1).padStart(3, '0') + '-' + DSX.sanitizeFilename(attachment.name, 'file');
+        } catch (error) {
+          attachment.status = 'failed';
+          attachment.error = error.message || String(error);
+        }
+        attachments.push(attachment);
+        progress.update(null, current.title + ' — file ' + (i + 1) + ' of ' + scan.attachments.length);
+      }
+      await DSX.project.completeCurrent(state, {
+        capturedAt: new Date().toISOString(), segments: scan.segments,
+        attachments, capture: scan.capture
+      });
+      progress.close();
+      projectRunning = false;
+      await continueProjectCollection();
+    } catch (error) {
+      projectRunning = false;
+      const latest = await DSX.project.getState();
+      if (latest && latest.status === 'running') {
+        await DSX.project.failCurrent(latest, error.message || String(error));
+        DSX.ui.toast('A conversation could not be captured; continuing and recording the failure.', 6500);
+        await continueProjectCollection();
+      } else DSX.ui.toast('Project collection stopped: ' + (error.message || String(error)), 8000);
+    }
+  }
+
+  async function startProjectCollection(selection) {
+    try {
+      const state = await DSX.project.begin(selection);
+      const first = DSX.project.current(state);
+      if (!first) throw new Error('No conversations were selected.');
+      if (!safeConversationUrl(first)) throw new Error('The first conversation URL is not a supported same-site conversation link.');
+      location.assign(first.url);
+    } catch (error) {
+      DSX.ui.toast('Could not start collection: ' + error.message, 7000);
+    }
+  }
+
   function exportWholeThread() {
-    const root = document.querySelector('main') || document.body;
-    scanElement(root);
+    scanElement(document.querySelector('main') || document.body);
   }
 
   DSX.ui.mount();
@@ -60,7 +200,7 @@
     project: () => {
       const items = DSX.project.discover();
       if (!items.length) { DSX.ui.toast('No project conversation links found in the visible sidebar. Expand the project conversation list and retry.', 6500); return; }
-      DSX.ui.projectPicker(items, (selection) => DSX.ui.toast('Selected ' + selection.conversations.length + ' conversations in your chosen order. Navigation and combined capture are being implemented next.', 6000));
+      DSX.ui.projectPicker(items, startProjectCollection);
     },
     whole: exportWholeThread,
     archive: buildArchiveReview
@@ -72,4 +212,6 @@
       sendResponse({ ok: true, visible });
     }
   });
+
+  continueProjectCollection().catch((error) => DSX.ui.toast('Could not resume project collection: ' + error.message, 8000));
 })(globalThis);
