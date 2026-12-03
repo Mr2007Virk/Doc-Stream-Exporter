@@ -205,9 +205,12 @@
     target: () => DSX.ui.startTarget(scanElement),
     browse: () => DSX.ui.browse(scanElement),
     project: () => {
-      const sections = DSX.project.discoverSections();
-      if (!sections.length) { DSX.ui.toast('No recognised sidebar sections or conversation links found. Expand the sidebar and retry.', 6500); return; }
-      DSX.ui.projectPicker(sections, startProjectCollection);
+      const groups = DSX.project.discoverSections();
+      if (!groups.length) { DSX.ui.toast('No conversation links found in the sidebar. Open or expand a sidebar section and retry.', 6500); return; }
+      DSX.ui.sectionPicker(groups, (selection, sectionName) => {
+        selection.section = sectionName;
+        startProjectCollection(selection);
+      });
     },
     whole: exportWholeThread,
     archive: buildArchiveReview
