@@ -119,6 +119,7 @@
     const state = await DSX.project.getState();
     if (!state || state.status !== 'running') return;
     projectRunning = true;
+    let activeProgress = null;
     try {
       const current = DSX.project.current(state);
       if (!current) {
@@ -140,7 +141,8 @@
         return;
       }
 
-      const progress = DSX.ui.progress('Collecting project conversations…');
+      activeProgress = DSX.ui.progress('Collecting project conversations…');
+      const progress = activeProgress;
       progress.update(null, 'Conversation ' + current.exportOrder + ' of ' + state.conversations.length + ': ' + current.title);
       await new Promise((resolve) => setTimeout(resolve, 1100));
       const root = document.querySelector('main') || document.querySelector('[role="main"]') || document.body;
@@ -171,6 +173,7 @@
       projectRunning = false;
       await continueProjectCollection();
     } catch (error) {
+      if (activeProgress) activeProgress.close();
       projectRunning = false;
       const latest = await DSX.project.getState();
       if (latest && latest.status === 'running') {
