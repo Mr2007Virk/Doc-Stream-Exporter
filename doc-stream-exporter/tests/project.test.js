@@ -150,3 +150,52 @@ test('project folder labels normalize repeated whitespace from accessible names'
   const folder = groups.find((group) => group.name === 'Projects').folders[0];
   assert.equal(folder.title, 'Project folder: Mega-doc-exporter Archive');
 });
+
+
+test('opening a project folder waits for asynchronously inserted conversation links', async () => {
+  const dom = new JSDOM(`
+    <aside>
+      <section><h2>Projects</h2>
+        <button aria-label="Project folder: Async Research">Async Research</button>
+      </section>
+    </aside>
+  `, { url: 'https://chatgpt.com/' });
+  global.document = dom.window.document;
+  global.location = dom.window.location;
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const groups = await project.discoverSections();
+  const folder = groups.find((group) => group.name === 'Projects').folders[0];
+  folder.element.addEventListener('click', () => {
+    setTimeout(() => {
+      const link = dom.window.document.createElement('a');
+      link.href = '/c/async-project-conversation';
+      link.textContent = 'Newly loaded project conversation';
+      folder.element.closest('aside').appendChild(link);
+    }, 30);
+  });
+  const refreshed = await project.openFolder(folder);
+  const projects = refreshed.find((group) => group.name === 'Projects');
+  assert.ok(projects);
+  assert.ok(projects.conversations.some((item) => item.url.endsWith('/c/async-project-conversation')));
+});
+
+test('same-named project folders remain distinct when stable project IDs differ', async () => {
+  const dom = new JSDOM(`
+    <aside>
+      <section><h2>Projects</h2>
+        <button data-project-id="project-a" aria-label="Project folder: Shared">Shared</button>
+        <button data-project-id="project-b" aria-label="Project folder: Shared">Shared</button>
+      </section>
+    </aside>
+  `, { url: 'https://chatgpt.com/' });
+  global.document = dom.window.document;
+  global.location = dom.window.location;
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const groups = await require('../content/project.js').project.discoverSections();
+  const folders = groups.find((group) => group.name === 'Projects').folders;
+  assert.equal(folders.length, 2);
+  assert.notEqual(folders[0].id, folders[1].id);
+});
