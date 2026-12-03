@@ -156,6 +156,15 @@
         await continueProjectCollection();
         return;
       }
+      // Recover the narrow crash window where IndexedDB saved the conversation
+      // but chrome.storage.local had not yet advanced the queue index.
+      const previouslySaved = await DSX.project.getRecords([current.url]);
+      if (previouslySaved.length) {
+        await DSX.project.completeCurrent(state, previouslySaved[0]);
+        projectRunning = false;
+        await continueProjectCollection();
+        return;
+      }
       const here = new URL(location.href);
       const target = new URL(current.url);
       if (here.origin + here.pathname !== target.origin + target.pathname) {
