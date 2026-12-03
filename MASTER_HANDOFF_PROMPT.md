@@ -273,3 +273,18 @@ Current branch HEAD after these code commits: `f054972ccab58cfeb36e8956f2aaabec0
 - Section classification remains heuristic and needs DOM fixtures plus live validation.
 - The project picker callback and async discovery must be verified by CI; do not infer green tests from source inspection alone.
 - The scanner's conversation-page completeness and attachment capture remain separate outstanding verification items.
+
+
+### CI follow-up: asynchronous discovery test failure and repair
+Run `47053690412` for commit `d642a96177b8877bb098cd5274b1034e143d33c5`:
+- Dependency audit: passed, 0 vulnerabilities.
+- JavaScript syntax: passed.
+- Tests: 25 passed, 1 failed.
+- Failure: Gemini discovery test called the now-asynchronous compatibility `discover()` without awaiting it; the compatibility wrapper also still had its old synchronous implementation.
+- Package build: skipped because tests failed.
+
+Repairs:
+- `bd4bcbabb7ccd6debf964031e2b2dbf24e8d7d7f` — made `P.discover()` await `discoverSections()`.
+- `52d9deb12b8db030e9e1a6ca86e2ea1fcacc7503` — updated the Gemini test to await discovery.
+
+Latest known code commit: `52d9deb12b8db030e9e1a6ca86e2ea1fcacc7503`. CI must be checked again; no green result is yet confirmed for this fix.
