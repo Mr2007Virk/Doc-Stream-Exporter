@@ -870,3 +870,15 @@ The first CI run containing the malformed-URL test failed at that new assertion 
 
 - `90897e7cf93e4fbadd1ae1a6099000eb2804c464` changes the assertion to a direct `endsWith('/bad%ZZ.pdf')` check.
 - CI for the corrected test and subsequent durable-pause change is pending. The previous failed run remains recorded; only the newest synchronized HEAD can establish green status.
+
+
+## 37. Attachment outcome visibility in archive report (2026-12-03)
+
+Review found that the collector recorded attachment `status`, `error`, and `filePath` on each attachment object, but `archive-analysis.json` discarded all three when projecting attachment metadata. This made failed downloads harder to audit from the exported report even though the collection process had retained the failure.
+
+Correction:
+- Preserve `status` (defaulting to `unknown` for legacy records), `error`, and `filePath` in archive metadata.
+- Add a regression test covering a successful and failed attachment, including failure reason and archive path.
+- Sync source and install copies together.
+
+CI for this reporting change is pending. The archive report still intentionally avoids copying attachment bytes; those remain separate ZIP entries when successfully downloaded.
