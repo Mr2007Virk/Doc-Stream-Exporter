@@ -172,7 +172,7 @@
     if (entries.length > 65535) throw new RangeError('ZIP cannot contain more than 65,535 entries.');
     const usedPaths = new Set();
     const normalizedEntries = entries.map((entry) => {
-      if (!entry || typeof entry.name !== 'string' || !entry.name || entry.name.startsWith('/') || /^[A-Za-z]:\\//.test(entry.name) || entry.name.includes('\\\\')) {
+      if (!entry || typeof entry.name !== 'string' || !entry.name || entry.name.startsWith('/') || /^[A-Za-z]:/.test(entry.name) || entry.name.includes(String.fromCharCode(92))) {
         throw new TypeError('ZIP entry names must be non-empty relative paths using forward slashes.');
       }
       const parts = entry.name.split('/');
