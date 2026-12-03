@@ -61,18 +61,49 @@
   }
 
   async function exportProject(state) {
-    const records = await DSX.project.getRecords(state.conversations.filter((c) => c.status === 'complete').map((c) => c.url));
+    const completed = state.conversations.filter((c) => c.status === 'complete');
+    const records = await DSX.project.getRecords(completed.map((c) => c.url));
+    const recordsByUrl = new Map(records.map((record) => [record.url, record]));
+    const missing = completed.filter((conversation) => !recordsByUrl.has(conversation.url));
+    if (missing.length) {
+      throw new Error('Archive export stopped because ' + missing.length + ' conversation record(s) marked complete are missing from IndexedDB: ' + missing.map((item) => item.title).join(', ') + '. The collection was not silently exported as incomplete.');
+    }
+    records.sort((a, b) => a.exportOrder - b.exportOrder);
     const entries = [];
     const manifest = {
       schemaVersion: 1, title: 'ChatGPT / Gemini project archive',
       createdAt: state.startedAt, completedAt: state.completedAt,
       exportOrder: state.conversations.map((c) => ({ order: c.exportOrder, title: c.title, url: c.url, status: c.status, error: c.error || null })),
-      failedConversations: state.errors,
-      captureMethod: 'Rendered page scanning; only content and files accessible in the browser were captured.'
+      failedConversations: state.conversations.filter((c) => c.status === 'failed').map((c) => ({ url: c.url, title: c.title, error: c.error || null })),
+      captureMethod: 'Rendered page scanning; only content and files accessible in the browser were captured.',
+      captureCompleteness: {
+        completedConversationCount: completed.length,
+        failedConversationCount: state.conversations.filter((c) => c.status === 'failed').length,
+        recordsVerified: true
+      }
     };
     entries.push({ name: 'project-manifest.json', data: JSON.stringify(manifest, null, 2) });
     const combined = [];
-    for (const record of records.sort((a, b) => a.exportOrder - b.exportOrder)) {
+    const archiveAnalyses = [];
+    for (const record of records) {
+      archiveAnalyses.push({
+        exportOrder: record.exportOrder,
+        title: record.title,
+        sourceUrl: record.url,
+        analysis: DSX.archive.analyze(record.segments || [], {
+          title: record.title, sourceUrl: record.url, capturedAt: record.capturedAt,
+          capture: record.capture, attachmentCount: (record.attachments || []).length,
+          attachments: record.attachments || []
+        })
+      });
+    }
+    entries.push({ name: 'archive-analysis.json', data: JSON.stringify({
+      schemaVersion: 1,
+      description: 'Transparent local P1-P4 keyword heuristics and user-authored long-term knowledge candidates. Review before relying on or deleting anything.',
+      classificationMethod: 'keyword_heuristics_not_semantic_ai',
+      conversations: archiveAnalyses
+    }, null, 2) });
+    for (const record of records) {
       const prefix = String(record.exportOrder).padStart(3, '0');
       const safe = DSX.sanitizeFilename(record.title, 'conversation');
       const folder = 'conversations/' + prefix + '-' + safe;
@@ -95,7 +126,7 @@
     if (state.format === 'combined') entries.push({ name: 'combined-project-conversations.txt', data: combined.join('\n\n' + '='.repeat(72) + '\n\n') });
     entries.push({ name: 'COLLECTION-REPORT.txt', data: [
       'Project collection report', 'Completed: ' + records.length + ' of ' + state.conversations.length,
-      'Failed: ' + state.errors.length, '', ...state.conversations.map((c) => c.exportOrder + '. ' + c.title + ' — ' + c.status + (c.error ? ' — ' + c.error : ''))
+      'Failed: ' + state.conversations.filter((c) => c.status === 'failed').length, '', ...state.conversations.map((c) => c.exportOrder + '. ' + c.title + ' — ' + c.status + (c.error ? ' — ' + c.error : ''))
     ].join('\n') });
     const filename = 'project-archive_' + DSX.timestamp() + '.zip';
     DSX.ui.projectResult(
