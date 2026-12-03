@@ -168,6 +168,28 @@
 
   /** entries: [{name:string, data:Uint8Array}] -> Uint8Array (.zip) */
   DSX.makeZip = function (entries, date) {
+    if (!Array.isArray(entries)) throw new TypeError('ZIP entries must be an array.');
+    if (entries.length > 65535) throw new RangeError('ZIP cannot contain more than 65,535 entries.');
+    const usedPaths = new Set();
+    const normalizedEntries = entries.map((entry) => {
+      if (!entry || typeof entry.name !== 'string' || !entry.name || entry.name.startsWith('/') || entry.name.includes('\\\\')) {
+        throw new TypeError('ZIP entry names must be non-empty relative paths using forward slashes.');
+      }
+      const parts = entry.name.split('/');
+      if (parts.some((part) => !part || part === '.' || part === '..')) throw new TypeError('ZIP entry path contains an unsafe path segment: ' + entry.name);
+      const key = entry.name.normalize('NFC').toLowerCase();
+      if (usedPaths.has(key)) throw new Error('Duplicate ZIP entry path: ' + entry.name);
+      usedPaths.add(key);
+      const nameBytes = enc.encode(entry.name);
+      if (nameBytes.length > 65535) throw new RangeError('ZIP entry path is too long: ' + entry.name);
+      let data = entry.data;
+      if (!(data instanceof Uint8Array)) {
+        if (data instanceof ArrayBuffer) data = new Uint8Array(data);
+        else if (ArrayBuffer.isView(data)) data = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        else throw new TypeError('ZIP entry data must be binary: ' + entry.name);
+      }
+      return { name: entry.name, nameBytes, data };
+    });
     date = date || new Date();
     const dosTime = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
     const dosDate = ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
@@ -214,7 +236,7 @@
 
       offset += lh.length + data.length;
     }
-    const cdSize = central.reduce((s, c) => s + c.length, 0);
+    const cdSize = central.reduce((s, c) => s + c.length, 0);\n    if (cdSize > 0xffffffff) throw new RangeError('ZIP central directory exceeds the supported 4 GiB limit.');
     const end = new Uint8Array(22);
     const ev = new DataView(end.buffer);
     ev.setUint32(0, 0x06054b50, true);
