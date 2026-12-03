@@ -63,7 +63,7 @@
       const section = sectionLabel(anchor, root);
       const item = {
         id: href, url: href, title: cleanLabel(anchor) || 'Untitled conversation',
-        source: 'sidebar', platform: /gemini\\.google\\.com$/i.test(location.hostname) ? 'Gemini' : 'ChatGPT'
+        source: 'sidebar', platform: /gemini\.google\.com$/i.test(location.hostname) ? 'Gemini' : 'ChatGPT'
       };
       const existing = seen.get(href);
       // Prefer a confidently classified section over the unclassified fallback.
