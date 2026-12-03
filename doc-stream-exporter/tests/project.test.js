@@ -32,3 +32,34 @@ test('manual ordering is preserved unless title sorting is explicitly requested'
   assert.deepEqual(project.order(items).map((x) => x.title), ['Z', 'A']);
   assert.deepEqual(project.order(items, 'title').map((x) => x.title), ['A', 'Z']);
 });
+
+test('Gemini discovery accepts conversation routes and rejects unrelated app pages', () => {
+  const dom = new JSDOM(`
+    <aside>
+      <a href="/app/conversation-123">Gemini conversation</a>
+      <a href="/app/conversation-456">Another conversation</a>
+      <a href="/settings">Settings</a>
+      <a href="https://example.com/app/conversation-789">External</a>
+    </aside>
+  `, { url: 'https://gemini.google.com/app/project-home' });
+  global.document = dom.window.document;
+  global.location = dom.window.location;
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const items = project.discover();
+  assert.equal(items.length, 2);
+  assert.ok(items.every((item) => item.platform === 'Gemini'));
+  assert.deepEqual(items.map((item) => item.title), ['Gemini conversation', 'Another conversation']);
+});
+
+test('manual order helper returns a separate array without changing the source list', () => {
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const items = [{ title: 'Third' }, { title: 'First' }, { title: 'Second' }];
+  const ordered = project.order(items);
+  assert.notEqual(ordered, items);
+  assert.deepEqual(items.map((x) => x.title), ['Third', 'First', 'Second']);
+  assert.deepEqual(ordered.map((x) => x.title), ['Third', 'First', 'Second']);
+});
