@@ -1021,3 +1021,27 @@ Next steps:
 5. Re-run tests, audit, syntax checks, package build, and source/install parity; then record the actual commit and CI result here.
 
 The scanner identity/reconciliation issue remains a separate high-priority correctness task and must not be considered resolved by the scroll-restoration work.
+
+
+## 43. Collection-start test-harness inspection (2026-12-03)
+
+The existing `doc-stream-exporter/tests/project.test.js` test harness was inspected before attempting a collection-start fix.
+
+### Existing coverage confirmed
+- `begin()` rejects duplicate normalized conversation URLs before calling `clearRecords()`.
+- `begin()` rejects malformed and non-HTTPS URLs before calling `clearRecords()`.
+- Queue state storage is mocked through `chrome.storage.local`.
+- Other queue tests inject Chrome storage failures for `completeCurrent()` and `failCurrent()`.
+- The current `begin()` tests do not exercise IndexedDB through a realistic transactional fake; they replace `clearRecords()` with a stub when testing validation.
+
+### Missing regression coverage
+The suite does not yet model the destructive transition with both the prior persisted queue and previously saved IndexedDB records present. It does not prove:
+1. Prior records remain readable if the new queue-state write fails after the clear.
+2. The old queue and records survive an IndexedDB clear failure.
+3. Reload/recovery during a multi-step transition selects the prior committed archive rather than a partially initialized collection.
+4. Reusing a URL already present in the previous archive cannot expose a half-cleared state.
+
+### Implementation decision
+No production change was made during this test-harness review. The current IndexedDB test seam is too shallow to validate a staged transition safely. Before modifying `P.begin()`, add a focused fake IndexedDB/storage harness (or extract a small injectable persistence boundary) that can deterministically fail each stage and inspect committed records. Keep this infrastructure scoped to the collection-start invariant; do not rewrite unrelated project tests.
+
+The message-identity collision remains independently unresolved. It needs ordered snapshot-reconciliation tests and a shared identity contract between scanner segments and attachment discovery; a simple counter or text-key replacement is not an acceptable shortcut.
