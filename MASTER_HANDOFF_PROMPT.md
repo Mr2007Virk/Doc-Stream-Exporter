@@ -295,3 +295,51 @@ Latest known code commit: `52d9deb12b8db030e9e1a6ca86e2ea1fcacc7503`. CI must be
 - Current latest code commit at this note: `14c7e4a697e16bcc076ffafd43fb11acf85b0779`.
 - CI run `47054014206` (for the prior repair/doc snapshot) passed audit and syntax; tests were still running at last check.
 - CI run `47054052195` (for the latest code commit) was queued/in progress; no final result confirmed.
+
+
+---
+
+## 14. Verified CI and next reliability fixes (2026-12-03)
+
+### CI result confirmed
+- Workflow run `47054052195` for commit `14c7e4a697e16bcc076ffafd43fb11acf85b0779` completed successfully.
+- All steps passed: dependency install, dependency audit, JavaScript syntax check, automated tests, and install-package build.
+- This is the first confirmed green run after the asynchronous sidebar discovery changes. It validates that commit, not subsequent commits.
+
+### Additional code change after that green run
+- `92d5d6db635169d0066102455e6f00fb3522ff9c` — project collection now validates **every selected conversation URL** before creating/clearing queue state. Previously only the first URL was checked after queue creation, which could leave a bad queue behind.
+- Replaced the fixed 1.1-second delay before each conversation scan with `waitForConversationReady()`: waits for the main content area and message nodes to become stable, with a 20-second bound and a text-content fallback. This is a heuristic readiness gate, not proof that the entire conversation has loaded; the scanner still performs its own top-to-bottom lazy-load scan.
+- CI has not yet been confirmed for this commit. Fetch and poll the workflow run before claiming it is green.
+
+### Source API contract inspection
+Verified from current source:
+- `DSX.makeZip`, `DSX.encodeUtf8`, `DSX.sanitizeFilename`, and `DSX.timestamp` are defined in `shared.js`.
+- `DSX.buildBody` and ZIP helpers are in the shared helper module; verify exact implementation before changing archive assembly.
+- `DSX.scanner.deepScan(root, hooks)` returns `{segments, attachments, capture}`; its `onStep(root)` hook is used to discover attachment candidates, and `onProgress` reports counts.
+- `DSX.ui.progress()` is used with `update()` and `close()`.
+- `DSX.downloadAttachment(source)` is referenced by both existing exporter and project collection, but its exact implementation/return shape still needs direct inspection before declaring attachment bytes reliable.
+
+### Known functional caveats
+- Current sidebar discovery is still conversation-link discovery grouped into Pinned / Projects / Recents / Other; it does not yet enumerate project folders as selectable entities.
+- The sidebar scroll collector chooses the largest scrollable candidate per sidebar root. This may miss nested independent scrollers or content loaded by controls rather than scrolling.
+- Section classification is heuristic. The synthetic test fixture passes in CI, but it is not equivalent to testing the actual ChatGPT DOM in the user's browser.
+- The picker supports section selection, conversation checkboxes, select-all/clear-section, manual ordering, and structured/combined output.
+- The scanner records warnings for missing IDs/timestamps, unlinked attachments, stalled scroll, and scan limit. Real-world ordering/completeness under ChatGPT virtualization remains unverified.
+
+### Immediate next tasks
+1. Poll CI for `92d5d6db635169d0066102455e6f00fb3522ff9c`.
+2. Inspect `DSX.downloadAttachment` implementation and attachment URL/bytes normalization; add tests for success, auth/permission failure, unsupported URL, and binary preservation.
+3. Fix archive integrity: verify attachment data types (Uint8Array/ArrayBuffer/Blob), avoid undefined size reads, ensure unique safe attachment paths, and report downloaded/skipped/failed counts separately.
+4. Add tests for pre-validating all selected URLs (extract the pure validation helper if needed), readiness timeout/stability behavior, and queue state not being mutated on invalid selection.
+5. Implement an honest project-folder workflow. Do not pretend folders are conversation links. If stable automatic folder activation cannot be derived from actual markup, provide a clear user-assisted “open folder in sidebar, then refresh discovery” route and test it.
+6. Add folder-shaped DOM fixtures based on actual observed markup when available. Keep folder discovery confidence-aware and preserve an unclassified fallback.
+7. Keep the master handoff updated after each substantial change with actual commits and test results.
+
+### User verification protocol
+The user has explicitly authorised continuing implementation independently. Ask the user to perform official browser verification only when the next unresolved requirement cannot be validated from code/CI alone (especially real ChatGPT sidebar grouping, project-folder expansion, navigation/resume, and attachment access). At that point:
+- Provide one installable ZIP built from the current source and checked by CI.
+- Give concise exact installation/test steps and a short checklist of observations to report.
+- Ask the user to run the extension on their actual ChatGPT project and report what appears/misses.
+- After receiving results, update the code and this handoff document with what the official run proved and what remains.
+- Do not ask for verification prematurely while code-only checks remain possible.
+
