@@ -155,8 +155,20 @@
 
   P.openFolder = async function (folder) {
     if (!folder || !folder.element || !folder.element.isConnected) throw new Error('This project folder control is no longer available. Refresh sidebar discovery and try again.');
+    const root = folder.element.closest('nav, aside, [role="navigation"], [data-testid*="sidebar"], [class*="sidebar"], [class*="Sidebar"]') || folder.element.parentElement;
+    let observer;
+    let changed = false;
+    const mutation = new Promise((resolve) => {
+      if (!root || typeof MutationObserver === 'undefined') { resolve(false); return; }
+      observer = new MutationObserver(() => { changed = true; });
+      observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-current', 'data-state'] });
+      setTimeout(() => resolve(changed), 1800);
+    });
     folder.element.click();
-    await wait(350);
+    await mutation;
+    if (observer) observer.disconnect();
+    // A folder can open without changing the sidebar DOM; always rescan after the bounded wait.
+    await wait(changed ? 180 : 350);
     return P.discoverSections();
   };
 
