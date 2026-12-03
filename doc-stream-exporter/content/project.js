@@ -88,7 +88,7 @@
     const candidates = root.querySelectorAll('button, [role="button"], [data-testid*="project"], [aria-label*="project" i], [title*="project" i]');
     candidates.forEach((el) => {
       if (el.closest('#dsx-host') || el.querySelector('a[href]')) return;
-      const label = (el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+      const label = (el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
       if (!label || label.length > 100) return;
       const attrs = [el.getAttribute('data-testid'), el.getAttribute('aria-label'), el.getAttribute('title')].filter(Boolean).join(' ').toLowerCase();
       const hasFolderIcon = !!el.querySelector('svg path[d*="M10"], svg path[d*="M3"]');
