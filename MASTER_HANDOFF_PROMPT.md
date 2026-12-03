@@ -623,3 +623,37 @@ The project queue stores conversation records in IndexedDB and its current index
 - `aa5ae7c724c464f959f34d7a6d78583e16c274ef` fixes the source line break.
 - `e8905b97d3e19f193e3ce0eb31f01e3504bd073b` syncs the corrected file into the install folder.
 - The correction is pending a fresh CI run. The earlier workflow `47062230025` remains green for queue safeguards/recovery, but does not cover this ZIP change.
+
+
+---
+
+## 23. ZIP writer audit and correction (2026-12-03)
+
+### Defects found after CI run 47068381333 passed
+A manual source review found a correctness defect not covered by the previous tests: `makeZip()` built `normalizedEntries` and validated entry data, but the writer loop still iterated the original `entries`. This meant accepted ArrayBuffer and ArrayBuffer-view inputs could bypass the normalized representation and be mishandled by CRC/ZIP writing.
+
+A second review found incomplete ZIP32 bounds enforcement and path validation that did not reliably reject single-backslash paths or Windows drive-prefixed paths.
+
+### Changes committed
+- `6e9de08c4a1c13b83abbc8be87d6ecc5071e8eba` — writer now consumes normalized entries and checks ZIP32 offset/central-directory/archive bounds.
+- `506c75a0df966a895daa12dcd2c275531b3dcd57` — rejects backslash and drive-prefixed ZIP paths.
+- `63ca513a61cdf374ee748c46c9338dca9079b5e0` — adds tests for ArrayBuffer/DataView ZIP entry data and Windows paths.
+- `9488ef713ca118baaaecd4dcf9e4d82d8d772000` — syncs corrected shared.js into the checked-in Chrome install folder.
+
+### Validation
+- Run `47068381333` passed all eight steps before this audit correction.
+- New test commit run `47069182137` was in progress when this handoff update was written.
+- Package-sync run `47069207294` was queued.
+- Do not claim the new changes are CI-verified until both relevant runs finish successfully.
+- ZIP output has byte-level structural tests, but independent unzip interoperability and full real-browser export remain outstanding.
+
+### Open engineering issues still not closed
+- End-to-end ChatGPT sidebar discovery, section classification, project-folder drill-down, virtualized scroll harvesting, and refresh need real-page verification.
+- Scanner completeness/order under virtualized history is not established.
+- Attachment download behavior, authenticated access, message linkage, and large-file handling need tests.
+- Queue persistence/recovery needs failure-injection coverage for IndexedDB and chrome.storage errors.
+- Export manifest/report accuracy for partial scans, failed attachments, and stale records needs audit.
+- Toolbar-first workflow and Chrome browser lifecycle need end-to-end verification.
+- P1–P4 classification and personal-knowledge extraction remain transparent heuristics, not semantic analysis.
+
+**Current rule:** passing CI validates the automated checks only. It does not establish that project collection works correctly on live ChatGPT/Gemini pages. Keep PR #1 draft and unmerged; do not alter main or branch protections.
