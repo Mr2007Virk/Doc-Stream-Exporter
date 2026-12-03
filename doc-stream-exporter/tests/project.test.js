@@ -1,0 +1,34 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { JSDOM } = require('jsdom');
+
+test('project discovery collects unique same-site conversation links from navigation', () => {
+  const dom = new JSDOM(`
+    <nav>
+      <a href="/c/11111111-1111-4111-8111-111111111111">First discussion</a>
+      <a href="/c/22222222-2222-4222-8222-222222222222">Second discussion</a>
+      <a href="/c/11111111-1111-4111-8111-111111111111">First discussion duplicate</a>
+      <a href="https://example.com/c/33333333-3333-4333-8333-333333333333">External</a>
+      <a href="/settings">Settings</a>
+    </nav>
+    <main><a href="/c/44444444-4444-4444-8444-444444444444">Not in sidebar</a></main>
+  `, { url: 'https://chatgpt.com/g/g-p-example/project' });
+  global.document = dom.window.document;
+  global.location = dom.window.location;
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const items = project.discover();
+  assert.equal(items.length, 2);
+  assert.deepEqual(items.map((item) => item.title), ['First discussion', 'Second discussion']);
+  assert.ok(items.every((item) => item.platform === 'ChatGPT'));
+});
+
+test('manual ordering is preserved unless title sorting is explicitly requested', () => {
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const project = require('../content/project.js').project;
+  const items = [{ title: 'Z' }, { title: 'A' }];
+  assert.deepEqual(project.order(items).map((x) => x.title), ['Z', 'A']);
+  assert.deepEqual(project.order(items, 'title').map((x) => x.title), ['A', 'Z']);
+});
