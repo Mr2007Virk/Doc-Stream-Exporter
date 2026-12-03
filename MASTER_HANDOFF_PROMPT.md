@@ -353,3 +353,47 @@ The user has explicitly authorised continuing implementation independently. Ask 
 **Remaining project-folder work:** the screenshot indicates folders are separate sidebar controls, not conversation URLs. Current discovery still only enumerates conversation URLs. The next implementation should detect project folder controls as a separate object type, show them in the Projects section, and support a user-initiated open/drill-down followed by refreshed conversation discovery. Do not mistake folder controls for conversation URLs or silently claim folder support is complete.
 
 **Attachment limitations:** generic DOM attachment discovery and `DSX.downloadAttachment` are now inspected. DOM URLs are fetched in the page with same-origin credentials where appropriate; cross-origin requests may fall back to the background fetch worker. Real browser permissions, expiring links, and authenticated file behavior still require the user's official browser test. The archive should retain per-file errors when download fails.
+
+
+---
+
+## 15. Separate project-folder discovery and open action (2026-12-03)
+
+### Implementation commits
+- `885775ecf4026b2f3b4952220793088704adda6c` — added conservative project-folder control discovery, represented as `kind: 'project-folder'` with a live DOM element reference. Folder controls are separate from conversation links.
+- `8a7f0e83b4243b2d2a823b9a7d27001d22733be5` — added a folder list to the Projects section in the picker, with a distinct **Open folder** action. The picker closes before the sidebar control is activated; it then refreshes discovery and reopens the picker.
+- `c0416ba28917afa40ded0333a1f11d4c988d4151` — wired the main project collection flow to the folder-open callback.
+- `f93563489620fa3603666f4cf920b13236033781` — added tests for separate folder discovery and folder click/refresh behavior.
+
+### Current behavior intended
+1. Discover conversation links grouped by Pinned / Projects / Recents / Other.
+2. Separately discover likely folder controls in the sidebar (button/role=button/project-labelled controls or controls with a folder-like SVG).
+3. Display folder controls under the Projects section, not as exportable conversations.
+4. User explicitly chooses **Open folder**.
+5. The extension clicks that visible sidebar control, waits briefly, rescans the sidebar, and reopens the picker with the newly visible conversation links.
+6. User then selects conversations and sets the export order.
+
+### CI
+- Push workflow run `47058010509` for commit `f93563489620fa3603666f4cf920b13236033781` was queued when this note was written.
+- No result is confirmed yet. Poll the run and fix failures before treating this feature as validated.
+
+### Known risks / limitations
+- Folder-control recognition is heuristic and deliberately conservative; ChatGPT may use a different DOM/accessibility representation. The user's actual UI still requires browser verification.
+- Folder click currently waits 350 ms before rescanning. If ChatGPT uses delayed animations/network loading, discovery may need a bounded wait for DOM change instead.
+- If a folder button is nested in a clickable menu/overflow control, the candidate filter may miss it or identify an adjacent control. Verify against the live sidebar.
+- The current folder detection is attached to the Projects group. If ChatGPT's project section heading/DOM is not recognised, the folder controls may not appear.
+- The project folder's conversation list may be virtualized; scroll harvesting runs on sidebar roots, but it may not scan a separate folder conversation pane outside the root. Revisit after official test.
+- The picker stores DOM element references only for the current page session; this is intentional and not persisted.
+
+### Official browser verification gate
+Once the current code passes CI, prepare a ZIP from the clean installable extension folder and verify package contents. Then ask the user to:
+- Load it via Chrome Extensions → Developer mode → Load unpacked (after extracting ZIP).
+- Open ChatGPT and click the extension toolbar icon.
+- Click **Collect project conversations…**.
+- Inspect whether Pinned, Projects, Recents and Other appear accurately.
+- Under Projects, check whether folder names appear separately; open one and confirm its conversations populate.
+- Report missing folders, duplicate conversations, incorrect section assignments, and whether the selection/order UI remains responsive.
+- Test one short conversation export with a visible attachment and confirm both text and file appear in the ZIP.
+Record observations and update this handoff after the user reports them.
+
+Do not claim browser verification before the user performs this run. Do not generate a test ZIP until the latest CI is green and the installable package has been rebuilt from the exact verified source.
