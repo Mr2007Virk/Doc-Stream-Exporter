@@ -343,3 +343,13 @@ The user has explicitly authorised continuing implementation independently. Ask 
 - After receiving results, update the code and this handoff document with what the official run proved and what remains.
 - Do not ask for verification prematurely while code-only checks remain possible.
 
+
+
+### Further reliability changes
+- `92d5d6db635169d0066102455e6f00fb3522ff9c` — validate all selected conversation URLs before queue creation and replace the fixed 1.1-second pause with a bounded page-readiness/stability check.
+- `8ab2f2b5b74335981d22b95a42d0aab5e208eda7` — normalize attachment downloader output into a `Uint8Array` before storing it, accepting `Uint8Array`, `ArrayBuffer`, typed-array views, and `Blob`; unsupported byte shapes become explicit attachment failures instead of corrupt archive entries.
+- Both changes are unverified by CI as of this handoff update. Poll the latest workflow run for `8ab2f2b5b74335981d22b95a42d0aab5e208eda7`.
+
+**Remaining project-folder work:** the screenshot indicates folders are separate sidebar controls, not conversation URLs. Current discovery still only enumerates conversation URLs. The next implementation should detect project folder controls as a separate object type, show them in the Projects section, and support a user-initiated open/drill-down followed by refreshed conversation discovery. Do not mistake folder controls for conversation URLs or silently claim folder support is complete.
+
+**Attachment limitations:** generic DOM attachment discovery and `DSX.downloadAttachment` are now inspected. DOM URLs are fetched in the page with same-origin credentials where appropriate; cross-origin requests may fall back to the background fetch worker. Real browser permissions, expiring links, and authenticated file behavior still require the user's official browser test. The archive should retain per-file errors when download fails.
