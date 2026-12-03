@@ -224,3 +224,26 @@ A new CI push run was queued for this HEAD:
 6. Replace the fixed 1.1-second page wait with observable page readiness/stability and bounded fallback.
 7. Verify helper API contracts and attachment bytes before calling archive capture complete.
 8. Keep this handoff current with actual commits and test results.
+
+
+---
+
+## 12. Follow-up repair work (2026-12-03)
+
+CI run `47044640705` on commit `1158a8c1621fc0963524de1fd180d5a3d09360d7` failed at JavaScript syntax checking. Job log identified a literal backslash-n sequence accidentally inserted in `content/ui.js` after the selected-count callback. Dependency install and `npm audit --audit-level=high` passed; audit reported 0 vulnerabilities. Tests and package build were skipped because syntax checking failed.
+
+Repairs committed after inspecting the actual source and CI log:
+- `a286f692d651600dcdf9af240299121da2dc4cb6` — removed the malformed duplicate section-picker function and fixed the accidental literal newline in `content/ui.js`. The existing project picker already supports a section list; the main panel already passes the groups to it. This avoids a second unnecessary picker.
+- `7a826d8d1d6996c662e431af949f30d64a780185` — corrected over-escaped whitespace/word-boundary/domain regexes in the new section classification code.
+- `3543182ba3deaeb2db67653d248ebf66356f5581` — added the `label` field expected by the UI while retaining `name` for tests/callers.
+- `68b4e2eb0669c260ab3a4b02e68e773bc2139c6d` — refresh export-order preview when checkboxes change.
+
+Current known branch HEAD after these repairs: `68b4e2eb0669c260ab3a4b02e68e773bc2139c6d`. Verify current HEAD before continuing.
+
+**Validation state:** the syntax fix has not yet been confirmed by a new CI run at the latest HEAD. The old failed run is not proof of the repaired code. Trigger/poll CI and inspect logs.
+
+**Remaining immediate issues:**
+- The current section picker displays section groups and allows selection/order, but project folders are still not separately discovered as folder objects.
+- Section grouping is heuristic and has not been validated against the user's live ChatGPT DOM.
+- Sidebar scrolling/virtualized discovery remains unimplemented.
+- Add tests for UI section-group integration and selection-order preview, not just grouping.
