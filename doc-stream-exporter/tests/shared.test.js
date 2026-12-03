@@ -82,3 +82,48 @@ test('ZIP writer uses normalized ArrayBuffer and DataView entry bytes', () => {
   assert.ok(bufferNameAt >= 0);
   assert.ok(bytes.includes(10) && bytes.includes(20) && bytes.includes(30));
 });
+
+
+test('ZIP entries round-trip through an independent structural reader', () => {
+  const expected = [
+    { name: 'manifest.json', data: DSX.encodeUtf8('{"ok":true}') },
+    { name: 'conversations/001-café/conversation.txt', data: DSX.encodeUtf8('hello\nworld') },
+    { name: 'attachments/001-empty.bin', data: new Uint8Array(0) }
+  ];
+  const zip = DSX.makeZip(expected, new Date(2026, 0, 2, 3, 4, 6));
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  const eocd = zip.length - 22;
+  assert.equal(view.getUint32(eocd, true), 0x06054b50);
+  const count = view.getUint16(eocd + 10, true);
+  const cdSize = view.getUint32(eocd + 12, true);
+  const cdOffset = view.getUint32(eocd + 16, true);
+  assert.equal(count, expected.length);
+  assert.equal(cdOffset + cdSize, eocd);
+  let cursor = cdOffset;
+  const actual = [];
+  for (let i = 0; i < count; i++) {
+    assert.equal(view.getUint32(cursor, true), 0x02014b50);
+    const crc = view.getUint32(cursor + 16, true);
+    const compressedSize = view.getUint32(cursor + 20, true);
+    const uncompressedSize = view.getUint32(cursor + 24, true);
+    const nameLength = view.getUint16(cursor + 28, true);
+    const extraLength = view.getUint16(cursor + 30, true);
+    const commentLength = view.getUint16(cursor + 32, true);
+    const localOffset = view.getUint32(cursor + 42, true);
+    const name = DSX.decodeUtf8(zip.subarray(cursor + 46, cursor + 46 + nameLength));
+    assert.equal(view.getUint32(localOffset, true), 0x04034b50);
+    assert.equal(view.getUint16(localOffset + 8, true), 0, 'store compression method');
+    const localNameLength = view.getUint16(localOffset + 26, true);
+    const localExtraLength = view.getUint16(localOffset + 28, true);
+    const localName = DSX.decodeUtf8(zip.subarray(localOffset + 30, localOffset + 30 + localNameLength));
+    assert.equal(localName, name);
+    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+    const data = zip.slice(dataStart, dataStart + compressedSize);
+    assert.equal(compressedSize, uncompressedSize);
+    assert.equal(DSX.crc32(data), crc);
+    actual.push({ name, data: [...data] });
+    cursor += 46 + nameLength + extraLength + commentLength;
+  }
+  assert.equal(cursor, cdOffset + cdSize);
+  assert.deepEqual(actual, expected.map((entry) => ({ name: entry.name, data: [...entry.data] })));
+});
