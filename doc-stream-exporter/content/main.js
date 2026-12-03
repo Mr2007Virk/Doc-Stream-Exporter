@@ -238,7 +238,7 @@
     project: async () => {
       const groups = await DSX.project.discoverSections();
       if (!groups.length) { DSX.ui.toast('No conversation links found in the sidebar. Open or expand a sidebar section and retry.', 6500); return; }
-      DSX.ui.projectPicker(groups, startProjectCollection);
+      DSX.ui.projectPicker(groups, startProjectCollection, (folder) => DSX.project.openFolder(folder));
     },
     whole: exportWholeThread,
     archive: buildArchiveReview
