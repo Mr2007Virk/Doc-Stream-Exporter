@@ -51,3 +51,25 @@ test('deep scan explicitly reports when it stalls before reaching the end', asyn
     global.getComputedStyle = previousGetComputedStyle;
   }
 });
+
+
+test('findScrollableAncestor prefers nested message-history scroller inside main', () => {
+  const dom = new JSDOM('<main><div id="history"><div data-message-author-role="user">Message</div></div></main>');
+  const previousDocument = global.document;
+  const previousGetComputedStyle = global.getComputedStyle;
+  const root = dom.window.document.querySelector('main');
+  const history = dom.window.document.querySelector('#history');
+  Object.defineProperty(history, 'scrollHeight', { value: 2400 });
+  Object.defineProperty(history, 'clientHeight', { value: 600 });
+  Object.defineProperty(root, 'scrollHeight', { value: 2400 });
+  Object.defineProperty(root, 'clientHeight', { value: 2400 });
+  global.document = dom.window.document;
+  global.getComputedStyle = (node) => ({ overflowY: node === history ? 'auto' : 'visible' });
+  try {
+    assert.equal(scanner.scanner.findScrollableAncestor(root), history);
+  } finally {
+    global.document = previousDocument;
+    global.getComputedStyle = previousGetComputedStyle;
+    dom.window.close();
+  }
+});
