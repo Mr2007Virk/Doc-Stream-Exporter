@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
-test('project discovery collects unique same-site conversation links from navigation', () => {
+test('project discovery collects unique same-site conversation links from navigation', async () => {
   const dom = new JSDOM(`
     <nav>
       <a href="/c/11111111-1111-4111-8111-111111111111">First discussion</a>
@@ -18,7 +18,7 @@ test('project discovery collects unique same-site conversation links from naviga
   global.DSX = {};
   delete require.cache[require.resolve('../content/project.js')];
   const project = require('../content/project.js').project;
-  const items = project.discover();
+  const items = await project.discover();
   assert.equal(items.length, 2);
   assert.deepEqual(items.map((item) => item.title), ['First discussion', 'Second discussion']);
   assert.ok(items.every((item) => item.platform === 'ChatGPT'));
@@ -33,7 +33,7 @@ test('manual ordering is preserved unless title sorting is explicitly requested'
   assert.deepEqual(project.order(items, 'title').map((x) => x.title), ['A', 'Z']);
 });
 
-test('Gemini discovery accepts conversation routes and rejects unrelated app pages', () => {
+test('Gemini discovery accepts conversation routes and rejects unrelated app pages', async () => {
   const dom = new JSDOM(`
     <aside>
       <a href="/app/conversation-123">Gemini conversation</a>
@@ -65,7 +65,7 @@ test('manual order helper returns a separate array without changing the source l
 });
 
 
-test('section discovery separates pinned, projects, recents and unclassified conversations', () => {
+test('section discovery separates pinned, projects, recents and unclassified conversations', async () => {
   const dom = new JSDOM(`
     <aside>
       <section><h2>Pinned</h2><a href="/c/pinned-1">Pinned item</a></section>
@@ -78,7 +78,7 @@ test('section discovery separates pinned, projects, recents and unclassified con
   global.location = dom.window.location;
   global.DSX = {};
   delete require.cache[require.resolve('../content/project.js')];
-  const groups = require('../content/project.js').project.discoverSections();
+  const groups = await require('../content/project.js').project.discoverSections();
   const byName = Object.fromEntries(groups.map((group) => [group.name, group.conversations.map((item) => item.title)]));
   assert.deepEqual(byName.Pinned, ['Pinned item']);
   assert.deepEqual(byName.Projects, ['Project conversation']);
