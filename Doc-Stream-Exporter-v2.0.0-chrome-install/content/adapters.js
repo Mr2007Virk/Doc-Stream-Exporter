@@ -45,98 +45,10 @@
   /* ---------- ChatGPT ---------- */
   const SANDBOX_RE = /sandbox:(\/[^\s)"'\]]+)/g;
 
-  /** Pure function: ChatGPT /backend-api/conversation/<id> JSON -> {segments, attachments, title}. */
-  function parseChatGPTConversation(json) {
-    const mapping = (json && json.mapping) || {};
-    const chain = [];
-    const seen = new Set();
-    let id = json && json.current_node;
-    while (id && mapping[id] && !seen.has(id)) { seen.add(id); chain.push(mapping[id]); id = mapping[id].parent; }
-    chain.reverse();
-
-    const segments = [];
-    const attachments = [];
-    const byKey = new Map();
-    const addAtt = (a) => {
-      const key = a.source === 'sandbox' ? 'sandbox:' + a.sandboxPath : a.id;
-      if (a.messageId && !a.messageRef) a.messageRef = 'id:' + a.messageId;
-      const prev = byKey.get(key);
-      if (prev) {
-        if (a.source === 'upload') { prev.name = a.name; prev.mime = a.mime || prev.mime; prev.size = a.size || prev.size; }
-        const related = a.messageId || (Array.isArray(a.messageIds) && a.messageIds[0]);
-        if (related) {
-          prev.messageIds = prev.messageIds || (prev.messageId ? [prev.messageId] : []);
-          if (!prev.messageIds.includes(related)) prev.messageIds.push(related);
-        }
-        if (a.messageRef) {
-          prev.messageRefs = prev.messageRefs || (prev.messageRef ? [prev.messageRef] : []);
-          if (!prev.messageRefs.includes(a.messageRef)) prev.messageRefs.push(a.messageRef);
-        }
-        return;
-      }
-      if (a.messageId) a.messageIds = [a.messageId];
-      if (a.messageRef) a.messageRefs = [a.messageRef];
-      byKey.set(key, a);
-      attachments.push(a);
-    };
-
-    chain.forEach((node) => {
-      const m = node.message;
-      if (!m) return;
-      const role = m.author && m.author.role;
-      if (role !== 'user' && role !== 'assistant' && role !== 'tool') return;
-      if (m.metadata && m.metadata.is_visually_hidden_from_conversation) return;
-      const lines = [];
-      const content = m.content || {};
-      if (Array.isArray(content.parts)) {
-        content.parts.forEach((part) => {
-          if (typeof part === 'string') { if (part) lines.push(part); return; }
-          if (!part || typeof part !== 'object') return;
-          if (part.content_type === 'image_asset_pointer' && part.asset_pointer) {
-            const fid = String(part.asset_pointer).replace(/^[a-z-]+:\/\//i, '');
-            const name = `image-${fid.slice(-8)}.png`;
-            addAtt({ id: fid, name, mime: 'image/png', size: part.size_bytes || 0, source: 'image', messageId: m.id });
-            lines.push(`[Image: ${name}]`);
-          } else if (typeof part.text === 'string' && part.text) lines.push(part.text);
-        });
-      } else if (typeof content.text === 'string' && content.text) lines.push(content.text);
-
-      ((m.metadata && m.metadata.attachments) || []).forEach((a) => {
-        if (!a || !a.id) return;
-        addAtt({ id: a.id, name: a.name || a.id, mime: a.mime_type || a.mimeType || '', size: a.size || 0, source: 'upload', messageId: m.id });
-        lines.push(`[Attachment: ${a.name || a.id}]`);
-      });
-
-      const text = lines.join('\n').trim();
-      if (!text) return;
-      let mm;
-      SANDBOX_RE.lastIndex = 0;
-      while ((mm = SANDBOX_RE.exec(text))) {
-        const path = mm[1];
-        addAtt({ id: 'sandbox' + path, name: path.split('/').pop() || 'file', mime: '', size: 0, source: 'sandbox', sandboxPath: path, messageId: m.id });
-      }
-      const label = role === 'user' ? 'You' : role === 'assistant' ? 'ChatGPT' : 'Tool';
-      const createdAt = m.create_time || m.created_at || m.timestamp || null;
-      segments.push({
-        id: m.id || node.id || `message-${segments.length + 1}`,
-        messageId: m.id || node.id || null,
-        messageRef: 'id:' + (m.id || node.id || ('message-' + (segments.length + 1))),
-        parentNodeId: node.parent || null,
-        parentId: node.parent && mapping[node.parent] && mapping[node.parent].message ? mapping[node.parent].message.id || null : null,
-        timestamp: createdAt,
-        createdAt,
-        role,
-        text: label + ':\n\n' + text
-      });
-    });
-    return { segments, attachments, title: (json && json.title) || '' };
-  }
-
   const chatgpt = {
     id: 'chatgpt',
     label: 'ChatGPT',
     matches: () => /(^|\.)chatgpt\.com$|(^|\.)chat\.openai\.com$/.test(location.hostname),
-    parse: parseChatGPTConversation,
     getConversationId() {
       const m = location.pathname.match(/\/c\/([0-9a-f-]{20,})/i);
       return m ? m[1] : '';
@@ -153,15 +65,6 @@
       const did = (document.cookie.match(/(?:^|;\s*)oai-did=([^;]+)/) || [])[1];
       if (did) h['oai-device-id'] = did;
       return h;
-    },
-    async fetchConversation() {
-      const cid = this.getConversationId();
-      if (!cid) throw new Error('Open a conversation first (the address should contain /c/...).');
-      const res = await fetch(`/backend-api/conversation/${cid}`, { credentials: 'include', headers: await this.headers() });
-      if (!res.ok) throw new Error(`ChatGPT API returned HTTP ${res.status}.`);
-      const parsed = parseChatGPTConversation(await res.json());
-      parsed.attachments.forEach((a) => { a.conversationId = cid; });
-      return parsed;
     },
     async download(att) {
       const cid = att.conversationId || this.getConversationId();
