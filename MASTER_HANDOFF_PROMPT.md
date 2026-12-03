@@ -194,3 +194,33 @@ Do not call the upgrade complete until:
 - A final master handoff accurately describes the delivered build and remaining known limits.
 
 **First action:** inspect latest code and CI, then implement the section-first sidebar navigator and tests.
+
+---
+
+## 11. Work added after the 2026-12-03 snapshot
+
+### Section-first sidebar navigation — initial implementation
+Commits:
+- `a1b324fd513736bf54741b591685e9d21889ad0d` — added `discoverSections()` to group sidebar conversation links into Pinned, Projects, Recents, and Other / unclassified using nearby semantic labels/ARIA/test-id/heading hints.
+- `aac99b85a2f648179cf310dff515c5b22b49ada2` — added section-selection UI.
+- `32e90b1ad65a4ecd54e34192f543e2fb41b3ab08` — connected the main panel action to section-first navigation.
+- `1158a8c1621fc0963524de1fd180d5a3d09360d7` — added a unit test for section grouping.
+
+Current branch HEAD at this update: `1158a8c1621fc0963524de1fd180d5a3d09360d7` (verify before use).
+
+**Important limitations:** this is an initial semantic grouping implementation, not a verified solution against the user's live ChatGPT DOM. It groups conversation URLs already present in the sidebar; it does not yet discover project folder nodes as separate selectable entities, drill into a project folder, or scroll/harvest virtualized sidebar content. It may classify nested links incorrectly if the live sidebar does not expose useful headings/ARIA/test IDs. The next AI must not report the entire section-navigation requirement complete.
+
+A new CI push run was queued for this HEAD:
+- Run ID: `47044640705`
+- At handoff update time: job `check` was in progress; tests/build not yet completed.
+- Poll it before reporting validation. A pull-request run had not yet appeared in the workflow-run lookup.
+
+### Remaining immediate work
+1. Poll run `47044640705`; fix any test/syntax/audit/package failures.
+2. Inspect and improve section classification against real ChatGPT sidebar markup. Add DOM fixtures reflecting the screenshot layout.
+3. Implement separate project-folder discovery and drill-down, or a truthful manual-open-and-refresh flow if stable automatic project navigation cannot be supported.
+4. Implement sidebar scroll harvesting with deduplication and scroll restoration.
+5. Validate every selected conversation URL before `DSX.project.begin()`.
+6. Replace the fixed 1.1-second page wait with observable page readiness/stability and bounded fallback.
+7. Verify helper API contracts and attachment bytes before calling archive capture complete.
+8. Keep this handoff current with actual commits and test results.
