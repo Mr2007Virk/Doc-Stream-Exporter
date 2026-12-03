@@ -205,9 +205,9 @@
     target: () => DSX.ui.startTarget(scanElement),
     browse: () => DSX.ui.browse(scanElement),
     project: () => {
-      const items = DSX.project.discover();
-      if (!items.length) { DSX.ui.toast('No project conversation links found in the visible sidebar. Expand the project conversation list and retry.', 6500); return; }
-      DSX.ui.projectPicker(items, startProjectCollection);
+      const sections = DSX.project.discoverSections();
+      if (!sections.length) { DSX.ui.toast('No recognised sidebar sections or conversation links found. Expand the sidebar and retry.', 6500); return; }
+      DSX.ui.projectPicker(sections, startProjectCollection);
     },
     whole: exportWholeThread,
     archive: buildArchiveReview
