@@ -43,11 +43,11 @@
     while (sibling && sibling !== root) {
       sibling = sibling.previousElementSibling;
       if (!sibling) break;
-      const text = (sibling.innerText || sibling.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+      const text = (sibling.innerText || sibling.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
       if (text && text.length < 80) {
-        if (/^pinned\\b/.test(text)) return 'Pinned';
-        if (/^projects\\b/.test(text)) return 'Projects';
-        if (/^recents?\\b/.test(text)) return 'Recents';
+        if (/^pinned\b/.test(text)) return 'Pinned';
+        if (/^projects\b/.test(text)) return 'Projects';
+        if (/^recents?\b/.test(text)) return 'Recents';
       }
     }
     return 'Other / unclassified';
@@ -72,7 +72,7 @@
       seen.add(href);
       const item = {
         id: href, url: href, title: cleanLabel(anchor) || 'Untitled conversation',
-        source: 'sidebar', platform: /gemini\\.google\\.com$/i.test(location.hostname) ? 'Gemini' : 'ChatGPT'
+        source: 'sidebar', platform: /gemini\.google\\.com$/i.test(location.hostname) ? 'Gemini' : 'ChatGPT'
       };
       const section = sectionLabel(anchor, root);
       if (!groups.has(section)) groups.set(section, []);
