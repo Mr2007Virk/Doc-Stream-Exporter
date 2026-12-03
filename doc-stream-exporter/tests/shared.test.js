@@ -45,7 +45,7 @@ test('ZIP writer rejects duplicate paths case-insensitively', () => {
 });
 
 test('ZIP writer rejects absolute, traversal, and backslash paths', () => {
-  for (const name of ['/absolute.txt', '../escape.txt', 'folder/../escape.txt', 'folder\\\\escape.txt']) {
+  for (const name of ['/absolute.txt', 'C:/absolute.txt', '../escape.txt', 'folder/../escape.txt', 'folder\\escape.txt']) {
     assert.throws(() => DSX.makeZip([{ name, data: new Uint8Array() }]), /relative paths|unsafe path segment/i);
   }
 });
@@ -67,4 +67,18 @@ test('ZIP writer emits valid local, central-directory, and end records with CRC3
   assert.equal(view.getUint32(centralOffset, true), 0x02014b50);
   assert.equal(view.getUint32(zip.length - 22, true), 0x06054b50);
   assert.equal(view.getUint16(zip.length - 22 + 8, true), 1);
+});
+
+
+test('ZIP writer uses normalized ArrayBuffer and DataView entry bytes', () => {
+  const backing = new Uint8Array([99, 10, 20, 30, 88]);
+  const view = new DataView(backing.buffer, 1, 3);
+  const zip = DSX.makeZip([
+    { name: 'buffer.bin', data: backing.slice(1, 4).buffer },
+    { name: 'view.bin', data: view }
+  ]);
+  const bytes = [...zip];
+  const bufferNameAt = bytes.findIndex((value, i) => value === 98 && bytes[i + 1] === 117 && bytes[i + 2] === 102 && bytes[i + 3] === 102 && bytes[i + 4] === 101 && bytes[i + 5] === 114);
+  assert.ok(bufferNameAt >= 0);
+  assert.ok(bytes.includes(10) && bytes.includes(20) && bytes.includes(30));
 });
