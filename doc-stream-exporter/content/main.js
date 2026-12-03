@@ -114,6 +114,28 @@
     } catch (_) { return false; }
   }
 
+  async function waitForConversationReady(timeoutMs) {
+    const started = Date.now();
+    const timeout = timeoutMs || 20000;
+    let previousSignature = '';
+    let stableTicks = 0;
+    while (Date.now() - started < timeout) {
+      const root = document.querySelector('main') || document.querySelector('[role="main"]');
+      if (root) {
+        const messages = root.querySelectorAll('[data-message-author-role], message-content, .query-text');
+        const signature = messages.length + ':' + (root.innerText || '').length;
+        if (messages.length > 0 && signature === previousSignature) stableTicks++;
+        else stableTicks = 0;
+        previousSignature = signature;
+        if (messages.length > 0 && stableTicks >= 3) return root;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    }
+    const fallback = document.querySelector('main') || document.querySelector('[role="main"]');
+    if (fallback && (fallback.innerText || '').trim().length > 100) return fallback;
+    throw new Error('Conversation content did not become ready before the 20-second limit.');
+  }
+
   async function continueProjectCollection() {
     if (projectRunning || !g.chrome || !chrome.storage || !chrome.storage.local) return;
     const state = await DSX.project.getState();
@@ -144,8 +166,7 @@
       activeProgress = DSX.ui.progress('Collecting project conversations…');
       const progress = activeProgress;
       progress.update(null, 'Conversation ' + current.exportOrder + ' of ' + state.conversations.length + ': ' + current.title);
-      await new Promise((resolve) => setTimeout(resolve, 1100));
-      const root = document.querySelector('main') || document.querySelector('[role="main"]') || document.body;
+      const root = await waitForConversationReady(20000);
       const scan = await scanPage(root, (p) => progress.update(null, current.title + ' — ' + p.segments + ' sections, ' + p.attachments + ' files'));
       const attachments = [];
       for (let i = 0; i < scan.attachments.length; i++) {
@@ -186,10 +207,12 @@
 
   async function startProjectCollection(selection) {
     try {
+      if (!selection || !Array.isArray(selection.conversations) || !selection.conversations.length) throw new Error('No conversations were selected.');
+      const invalid = selection.conversations.filter((item) => !safeConversationUrl(item));
+      if (invalid.length) throw new Error(invalid.length + ' selected conversation link(s) are unsupported or outside this site. Remove them and retry.');
       const state = await DSX.project.begin(selection);
       const first = DSX.project.current(state);
       if (!first) throw new Error('No conversations were selected.');
-      if (!safeConversationUrl(first)) throw new Error('The first conversation URL is not a supported same-site conversation link.');
       location.assign(first.url);
     } catch (error) {
       DSX.ui.toast('Could not start collection: ' + error.message, 7000);
