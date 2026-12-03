@@ -63,3 +63,25 @@ test('manual order helper returns a separate array without changing the source l
   assert.deepEqual(items.map((x) => x.title), ['Third', 'First', 'Second']);
   assert.deepEqual(ordered.map((x) => x.title), ['Third', 'First', 'Second']);
 });
+
+
+test('section discovery separates pinned, projects, recents and unclassified conversations', () => {
+  const dom = new JSDOM(`
+    <aside>
+      <section><h2>Pinned</h2><a href="/c/pinned-1">Pinned item</a></section>
+      <section><h2>Projects</h2><div><a href="/c/project-1">Project conversation</a></div></section>
+      <section><h2>Recents</h2><a href="/c/recent-1">Recent item</a></section>
+      <div><a href="/c/unknown-1">Unclassified item</a></div>
+    </aside>
+  `, { url: 'https://chatgpt.com/' });
+  global.document = dom.window.document;
+  global.location = dom.window.location;
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const groups = require('../content/project.js').project.discoverSections();
+  const byName = Object.fromEntries(groups.map((group) => [group.name, group.conversations.map((item) => item.title)]));
+  assert.deepEqual(byName.Pinned, ['Pinned item']);
+  assert.deepEqual(byName.Projects, ['Project conversation']);
+  assert.deepEqual(byName.Recents, ['Recent item']);
+  assert.deepEqual(byName['Other / unclassified'], ['Unclassified item']);
+});
