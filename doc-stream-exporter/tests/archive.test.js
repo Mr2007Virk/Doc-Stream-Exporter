@@ -24,7 +24,8 @@ test('explicit requirements and constraints receive P1 with evidence', () => {
   assert.equal(item.priority, 'P1');
   assert.match(item.reason, /explicit importance/);
   assert.match(item.evidence, /Do not remove/);
-  assert.ok(item.confidence > 0.4);
+  assert.ok(item.heuristicScore > 0.4);
+  assert.equal(item.confidence, undefined);
 });
 
 test('personal knowledge is extracted only from user-authored sections', () => {
