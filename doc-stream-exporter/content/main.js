@@ -215,6 +215,15 @@
       progress.update(null, 'Conversation ' + current.exportOrder + ' of ' + state.conversations.length + ': ' + current.title);
       const root = await waitForConversationReady(20000);
       const scan = await scanPage(root, (p) => progress.update(null, current.title + ' — ' + p.segments + ' sections, ' + p.attachments + ' files'));
+      if (!scan.capture || scan.capture.complete !== true) {
+        const reason = 'Collection paused at "' + current.title + '" because the scanner could not confirm that the entire conversation was reached. ' +
+          ((scan.capture && scan.capture.warnings) || []).join(' ');
+        await DSX.project.pause(state, reason);
+        progress.close();
+        projectRunning = false;
+        DSX.ui.toast(reason + ' No partial capture was marked complete and no later conversation was skipped ahead. Review the conversation in the browser, then start a fresh collection for the remaining work.', 12000);
+        return;
+      }
       const attachments = [];
       for (let i = 0; i < scan.attachments.length; i++) {
         const source = scan.attachments[i];
