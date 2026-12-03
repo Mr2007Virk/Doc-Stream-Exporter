@@ -958,3 +958,19 @@ Consequently, a scanner-only identity correction would not be sufficient. The me
 
 ### Next implementation gate
 Do not patch identity using a simple counter or remove deduplication. First add a deterministic snapshot-reconciliation test harness that simulates the sequence of visible message windows returned by repeated `extractSegments()` calls. The tests must distinguish overlap from a genuinely new repeated message and explicitly expose cases that remain ambiguous without source metadata. Then make the same identity mapping available to attachment discovery. Separately add exception-path scroll-restoration tests and `begin()` failure-injection tests before changing either production path.
+
+
+## 40. Scanner scroll restoration made exception-safe (2026-12-03)
+
+### Correction implemented
+The prior scan restored the original scroll position only after the scan loop returned normally. An exception from expansion, segment harvesting, attachment discovery, or a progress hook could bypass that line and leave the user's conversation scrolled elsewhere.
+
+- `830912cf86b2701b446fcb29ba632f6732c9a3d3` wraps the scroll-and-harvest phase in `try/finally`, restoring the original `scrollTop` on both success and failure.
+- `f8242e2e0ff5ece589e9e7c29788605b85b6e372` syncs the exact scanner source into the checked-in Chrome install copy.
+- `35a6db245e954ed19f43a4c98caaaa3e704a0dea` adds a regression test where the initial attachment/harvest hook throws; it asserts that the original scroll position is restored while the original error still propagates.
+
+### Validation status
+The source and install scanner files were written with the same Git blob content hash. Automated test and package CI for this new test is not yet confirmed; wait for the workflow attached to the latest branch head before calling this correction validated. This test covers an exception during the first harvest; a successful end-to-end scroll restoration assertion remains a separate useful test.
+
+### Remaining priority
+The message-key collision and attachment-reference reconciliation are still unresolved. Do not confuse this scroll-restoration correction with a fix to message identity or capture completeness.
