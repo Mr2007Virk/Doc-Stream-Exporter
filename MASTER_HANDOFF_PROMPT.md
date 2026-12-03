@@ -616,3 +616,10 @@ The project queue stores conversation records in IndexedDB and its current index
 ### ZIP byte-level smoke test added (2026-12-03)
 - `454743aedacf52b345c003358d4d75862f929cd7` — added a deterministic ZIP structure test checking the local-file signature, central-directory signature, end-of-central-directory signature, entry count, and the standard CRC-32 test vector for `123456789`.
 - This test is pending CI. It validates writer structure and CRC metadata, but it does not replace opening the resulting archive with an independent ZIP reader.
+
+
+### CI failure and correction — ZIP validation (2026-12-03)
+- Workflow `47068162874` failed at JavaScript syntax checking. The cause was a literal escaped newline accidentally inserted between the central-directory size calculation and its guard in `shared.js`; tests and package build were skipped.
+- `aa5ae7c724c464f959f34d7a6d78583e16c274ef` fixes the source line break.
+- `e8905b97d3e19f193e3ce0eb31f01e3504bd073b` syncs the corrected file into the install folder.
+- The correction is pending a fresh CI run. The earlier workflow `47062230025` remains green for queue safeguards/recovery, but does not cover this ZIP change.
