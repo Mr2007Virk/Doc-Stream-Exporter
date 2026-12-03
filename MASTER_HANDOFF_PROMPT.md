@@ -806,3 +806,19 @@ A paused queue is intentionally not auto-resumed. The user must inspect the affe
 ### CI status at handoff
 - Scanner nested-container change and install sync: run `47072540827` passed all eight steps.
 - The latest incomplete-scan pause commits and package sync require fresh CI confirmation. Do not claim them green until the newest head's workflow completes.
+
+
+### 33A. Explicit resume control added (2026-12-03)
+
+The initial safe-pause implementation prevented false completion but left a paused collection without an in-product way to resume. That was an incomplete recovery experience, so it has now been improved:
+
+- `948495cab79ccabe44b82b56a79258d1c83032d0` adds `P.resume()`, which only accepts a paused queue and persists the running state before mutating memory.
+- `2862c52818664a1cc1b36672a7c9e9c643ca2e25` adds a disabled-by-default “Resume paused collection” toolbar-panel control.
+- `6318ea83b5caf7b565495b151eca302ddbd948c2` wires the control to the saved queue, re-enables it when a paused queue is detected on page load, and updates the pause guidance. Resume retries the same pending conversation; it does not advance the index.
+- `5246ae1d69679b0770064598d18f4f2fa0dae7a6` adds tests for valid and invalid resume transitions.
+- `f6240207b783f85c3bbfaedffb184a0cc691e971`, `2e3359c347fb71d43b7727d1a7540ab29987f95a`, and `dd7182f689088d1b5f0a80f33e98b6fe58c8d580` sync project.js, main.js, and ui.js into the install folder.
+
+The user can now manually inspect/load the affected conversation and resume the same queue from the toolbar panel. If the scanner still cannot verify the end, it pauses again without falsely completing the item.
+
+### Updated CI note
+The first two workflows after adding pause logic failed at package build because source and install-folder files were intentionally out of sync at those intermediate commits. The synchronized head and resume-control changes are being checked by newer workflows; confirm the latest run before calling this stage green.
