@@ -132,3 +132,21 @@ test('opening a discovered folder clicks its control and refreshes sidebar disco
   assert.equal(clicked, true);
   assert.ok(Array.isArray(refreshed));
 });
+
+
+test('project folder labels normalize repeated whitespace from accessible names', async () => {
+  const dom = new JSDOM(`
+    <aside>
+      <section><h2>Projects</h2>
+        <button aria-label="Project folder:   Mega-doc-exporter   Archive">Open</button>
+      </section>
+    </aside>
+  `, { url: 'https://chatgpt.com/' });
+  global.document = dom.window.document;
+  global.location = dom.window.location;
+  global.DSX = {};
+  delete require.cache[require.resolve('../content/project.js')];
+  const groups = await require('../content/project.js').project.discoverSections();
+  const folder = groups.find((group) => group.name === 'Projects').folders[0];
+  assert.equal(folder.title, 'Project folder: Mega-doc-exporter Archive');
+});
