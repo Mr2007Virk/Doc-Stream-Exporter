@@ -78,7 +78,7 @@
       if (!groups.has(section)) groups.set(section, []);
       groups.get(section).push(item);
     }));
-    return Array.from(groups, ([name, conversations]) => ({ name, conversations })).filter((group) => group.conversations.length);
+    return Array.from(groups, ([name, conversations]) => ({ name, label: name, conversations })).filter((group) => group.conversations.length);
   };
 
   // Backward-compatible flat discovery for older callers/tests. New UI must use discoverSections().
