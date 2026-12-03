@@ -882,3 +882,52 @@ Correction:
 - Sync source and install copies together.
 
 CI for this reporting change is pending. The archive report still intentionally avoids copying attachment bytes; those remain separate ZIP entries when successfully downloaded.
+
+
+
+## 38. Scanner identity and collection-start failure audit (2026-12-03)
+
+### Scanner identity: confirmed collision path
+A fresh source review of `content/scanner.js` confirms:
+
+- `keyFor()` returns a stable source ID when the DOM exposes `data-message-id` or `data-id`.
+- Otherwise it returns `t:` plus only the first 120 characters of the extracted text.
+- `deepScan()` uses that key as the identity in a single `Map`; when a later segment has the same key, it is merged into the existing item (only replacing its content when the new text is longer).
+- Therefore, two genuinely distinct messages without source IDs and with the same first 120 characters can collapse into one segment. This is confirmed by the current implementation, not merely a theoretical concern.
+- `adapters.js` independently repeats the same text-prefix fallback for attachment `messageRef`, so changing scanner keys alone would leave attachment-to-message references inconsistent.
+
+### Why the correction is not being rushed
+The scanner revisits overlapping DOM windows while scrolling, and virtualized pages may recycle DOM nodes. Simply adding an incrementing counter or removing deduplication would preserve repeated messages in some cases but would also duplicate the same message across snapshots. Identical repeated messages without source IDs, timestamps, or other distinguishing DOM metadata cannot always be disambiguated from text alone.
+
+Before a production change, add tests for:
+1. Two distinct messages sharing the same first 120 characters.
+2. The same message appearing in consecutive overlapping snapshots.
+3. Virtualized DOM node reuse where the node's text/attributes change.
+4. Identical repeated messages with no stable metadata, explicitly documenting the limit rather than inventing certainty.
+5. Attachment message references remaining aligned with the reconciled segment identities.
+6. Preserved order when snapshots overlap and when the visible window advances without overlap.
+
+The likely design area is ordered snapshot reconciliation, not a global text-prefix key. Its matching rules must be explicit about ambiguous repeated content. No scanner or adapter production code was changed in this audit pass.
+
+### Scroll restoration: confirmed resilience gap
+`deepScan()` stores the starting scroll position, moves the scroller to the top, and restores the original position only on the normal path. The scan body is not protected by `try/finally`. If an awaited expansion/harvest/progress hook throws, restoration is skipped. This is a confirmed exception-path gap. Add a failure-injection test that makes a hook throw and verifies restoration before implementing the minimal `try/finally` correction. Also verify restoration when the scan reaches its normal end.
+
+### Collection start: confirmed ordering risk, exact failure window
+`project.begin()` validates the selected URLs and format, then calls `clearRecords(selectedUrls)`, and only afterwards persists the new queue with `setState(state)`.
+
+If clearing succeeds but the subsequent Chrome storage write rejects, the prior queue state remains while previously saved IndexedDB records for any overlapping selected URLs have already been deleted. This can damage an existing archive even though the new collection never starts. Validation-before-clear protects against invalid input, but it does not protect against this storage-failure window.
+
+Do not fix this by simply reversing the two calls: persisting a new queue before clearing old records creates a different partial-transition problem. The safe design needs an explicit staged/transactional strategy (for example, generation-scoped records with a commit marker), followed by failure-injection tests for:
+- IndexedDB clear failure;
+- Chrome storage write failure after clear;
+- recovery/reload between each stage;
+- reselecting a URL that already has a saved record;
+- ensuring the prior committed archive remains readable until the new collection is committed.
+
+No `project.js` production change was made in this pass.
+
+### Validation status and next sequence
+- The latest known CI run in the working notes, `47079139204`, passed all eight checks after the attachment-report metadata change. This supersedes the older “CI pending” wording in section 37 for that tested head; it still does not prove live browser behavior.
+- Source/install runtime byte parity was previously verified by matching Git blob hashes for all runtime files. Recheck after any production edit.
+- Next: inspect the full scanner call chain and adapter attachment-link consumers; design the snapshot identity contract and tests; then test scroll restoration; then design the staged collection-start transition. Continue the remaining file-by-file audit after these high-integrity paths.
+- Keep PR #1 draft and unmerged. Do not alter `main`, branch protections, root layout, or create a ZIP during this review stage.
