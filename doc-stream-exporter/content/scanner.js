@@ -134,35 +134,39 @@
     };
 
     const startTop = scroller.scrollTop;
-    scroller.scrollTop = 0;
-    await sleep(350);
-    await S.expandTruncated(root);
-    harvest();
-
     let stalls = 0;
     let reachedEnd = false;
     let stalledBeforeEnd = false;
     let limitReached = true;
     let steps = 0;
-    for (let step = 0; step < 800; step++) {
-      steps = step + 1;
-      const before = scroller.scrollTop;
-      scroller.scrollTop = before + Math.max(200, scroller.clientHeight * 0.8);
-      await sleep(220);
+    try {
+      scroller.scrollTop = 0;
+      await sleep(350);
+      await S.expandTruncated(root);
       harvest();
-      const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
-      if (scroller.scrollTop === before) stalls++; else stalls = 0;
-      if (hooks.onProgress) hooks.onProgress({ segments: order.length, attachments: attachments.length });
-      if (atEnd || stalls >= 3) {
-        reachedEnd = atEnd;
-        stalledBeforeEnd = !atEnd;
-        limitReached = false;
-        await sleep(400); // let the last lazy chunk render
+
+      for (let step = 0; step < 800; step++) {
+        steps = step + 1;
+        const before = scroller.scrollTop;
+        scroller.scrollTop = before + Math.max(200, scroller.clientHeight * 0.8);
+        await sleep(220);
         harvest();
-        break;
+        const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
+        if (scroller.scrollTop === before) stalls++; else stalls = 0;
+        if (hooks.onProgress) hooks.onProgress({ segments: order.length, attachments: attachments.length });
+        if (atEnd || stalls >= 3) {
+          reachedEnd = atEnd;
+          stalledBeforeEnd = !atEnd;
+          limitReached = false;
+          await sleep(400); // let the last lazy chunk render
+          harvest();
+          break;
+        }
       }
+    } finally {
+      // Restore the user's position even if expansion, harvesting or a hook fails.
+      scroller.scrollTop = startTop;
     }
-    scroller.scrollTop = startTop;
 
     const segments = order.map((k, i) => {
       const item = map.get(k);
