@@ -680,3 +680,27 @@ Manual review found a failure window: IndexedDB could successfully save a conver
 - Commits `cc34d52...`, `d51f43f...`, and `a4438af...` require their own CI runs.
 - Add automated failure-injection coverage for IndexedDB success followed by Chrome storage failure; this behavior is currently code-reviewed but not yet directly unit-tested.
 - Continue auditing export completeness, scanner behavior, and the legacy parser/API surface against the explicit rendered-page capture requirement.
+
+
+---
+
+## 25. Enforce rendered-page-only conversation capture (2026-12-03)
+
+The user explicitly ruled out an API-based conversation parser. A source audit found that `content/adapters.js` still contained a legacy ChatGPT `/backend-api/conversation/<id>` parser and `fetchConversation()` method, even though the project collection flow was using the rendered-page scanner.
+
+- Removed the legacy conversation JSON parser and fetch method from the ChatGPT adapter: `0bd0a9070a9b86db09b26b2f4f717e289363bfdf`.
+- Replaced parser-specific tests with assertions that the ChatGPT adapter exposes no conversation parser/fetch method while retaining its attachment download helper: `6558b34f6b6df0620c8d18e73ac949d3d75e7961`.
+- Synced the adapter into the install folder: `a19cd3c8cf1a503b819df2d460c9af812dcb4f77`.
+
+This change removes the legacy API-based conversation parser. ChatGPT attachment download code still uses authenticated file-download endpoints when needed; conversation text capture remains rendered-page/DOM based.
+
+### Queue persistence refinement
+- `22b466aa85adef1c6bd9b6da7e971b335c1f6980` now builds a separate next-state snapshot and persists it before mutating the caller's in-memory queue state.
+- `9c5f89e98156f399b82e1d5d67f1bf670e6341f0` adds failure-injection coverage for Chrome storage failure after IndexedDB save.
+- `f008e49538195c68fdde80ead650d3f0e1c5a88f` syncs the queue change into the install folder.
+
+### Validation runs
+- `47070649517` passed all eight checks after the non-destructive package-script change.
+- `47070800603` and `47070839245` passed all eight checks after queue-recovery source/package sync.
+- `47070779393` failed because it tested the source main.js change before the install-folder sync commit; the subsequent synchronized run passed.
+- Runs `47070905538`, `47070938377`, `47070964496`, `47071118267`, `47071142486`, and `47071162660` need final status polling. Do not report them as passed until confirmed.
