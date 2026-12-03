@@ -657,3 +657,26 @@ A second review found incomplete ZIP32 bounds enforcement and path validation th
 - P1–P4 classification and personal-knowledge extraction remain transparent heuristics, not semantic analysis.
 
 **Current rule:** passing CI validates the automated checks only. It does not establish that project collection works correctly on live ChatGPT/Gemini pages. Keep PR #1 draft and unmerged; do not alter main or branch protections.
+
+
+---
+
+## 24. Packaging guard and queue recovery hardening (2026-12-03)
+
+### Packaging workflow failure analysis
+- Run `47069182137`: dependency audit, syntax, and all 40 tests passed; package build failed.
+- Run `47069207294`: all eight steps passed after package-folder synchronization.
+- The previous pack script deleted and recreated the tracked installation folder before checking Git working-tree status. This made the parity check destructive and fragile.
+- Commit `cc34d52dad9c20ab30c7c91b3b3c0b0d647815d6` changes packaging to build in a temporary directory, compare generated source with the checked-in install folder using `diff -qr`, and ZIP only after parity succeeds. It no longer deletes/recreates tracked files during CI.
+
+### Queue recovery defect found
+Manual review found a failure window: IndexedDB could successfully save a conversation, then Chrome storage could fail while advancing queue state. The old catch path could mark that conversation failed and advance, leaving a valid saved record excluded from export.
+
+- Commit `d51f43fbe3639527020f3399582091983d2ca78a` checks IndexedDB for the pending conversation before marking it failed. If a saved record exists, it retries queue completion. If saved state cannot be verified or queue state cannot be advanced, it pauses rather than skipping.
+- Commit `a4438af13108e396cb2806f040bc34a275ccd8b4` syncs the change into the checked-in install folder.
+
+### Validation pending
+- Run `47069207294` passed package parity before the non-destructive packaging change.
+- Commits `cc34d52...`, `d51f43f...`, and `a4438af...` require their own CI runs.
+- Add automated failure-injection coverage for IndexedDB success followed by Chrome storage failure; this behavior is currently code-reviewed but not yet directly unit-tested.
+- Continue auditing export completeness, scanner behavior, and the legacy parser/API surface against the explicit rendered-page capture requirement.
