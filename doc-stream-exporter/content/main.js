@@ -341,7 +341,9 @@
     }
   });
 
-  DSX.project.getState().then((state) => DSX.ui.setResumeEnabled(!!state && state.status === 'paused'))
-    .catch((error) => DSX.ui.toast('Could not read collection state: ' + error.message, 7000));
-  continueProjectCollection().catch((error) => DSX.ui.toast('Could not resume project collection: ' + error.message, 8000));
+  if (DSX.project && typeof DSX.project.getState === 'function') {
+    DSX.project.getState().then((state) => DSX.ui.setResumeEnabled(!!state && state.status === 'paused'))
+      .catch((error) => DSX.ui.toast('Could not read collection state: ' + error.message, 7000));
+    continueProjectCollection().catch((error) => DSX.ui.toast('Could not resume project collection: ' + error.message, 8000));
+  }
 })(globalThis);
