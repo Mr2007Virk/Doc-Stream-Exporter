@@ -586,3 +586,28 @@ The project queue stores conversation records in IndexedDB and its current index
 2. Add focused tests for duplicate queue calls, storage-write failures, and recovery from an already-saved record.
 3. Review ZIP paths and duplicate-entry protection.
 4. Only prepare the one browser-test ZIP after current CI and source/install parity are confirmed.
+
+
+---
+
+## 22. ZIP archive path integrity (2026-12-03)
+
+### Changes
+- `d164f1b7acedc714a53a63db289fa10a159a547e` — ZIP writer now validates every entry before writing:
+  - rejects absolute paths, backslashes, empty path segments, dot segments, and parent traversal;
+  - rejects duplicate paths case-insensitively after Unicode NFC normalization;
+  - rejects invalid entry data types and overlong UTF-8 paths;
+  - rejects ZIP32 entry-count, archive-offset, and central-directory size overflow.
+- `ad6d37b8ce78e04a2df319c571a12807342b5047` — added tests for duplicate paths, traversal/absolute/backslash paths, empty binary files, and invalid entry data.
+- `37b50ea605a08c2d6e7527ddc235cd70efbecfea` — synchronized updated `shared.js` into the checked-in Chrome install folder.
+
+### Verification
+- Prior queue safeguards and recovery passed full workflow `47062230025` (dependency install, audit, syntax, tests, package build).
+- ZIP path validation is newer than that run and is pending its own CI verification.
+- This is archive-entry validation, not a full ZIP-reader interoperability test. A generated archive still needs inspection by a real ZIP reader and the final browser download test.
+
+### Next
+1. Check current CI for ZIP validation and package parity.
+2. Add ZIP byte-level smoke tests (signature, central directory, UTF-8 names, CRC and entry contents) using a standard reader if available without adding unnecessary dependencies.
+3. Verify manifest/report consistency when some attachments fail or records are missing.
+4. Continue queue recovery failure-injection tests before producing the one browser-test package.
