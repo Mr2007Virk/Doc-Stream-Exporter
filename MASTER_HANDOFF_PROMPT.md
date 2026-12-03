@@ -560,3 +560,29 @@ A direct comparison showed that the checked-in `Doc-Stream-Exporter-v2.0.0-chrom
 5. Inspect ZIP entry naming/manifest/report consistency and then decide when one browser-test package is justified.
 
 Live ChatGPT sidebar markup, SPA navigation, and authenticated attachment access remain unverified until the official browser test.
+
+
+---
+
+## 21. Interrupted-queue recovery and safe pause (2026-12-03)
+
+### Changes
+- `6d00b67c229ba3a6505b7379c8e92cf7e092fcaa` — before navigating/scanning the active conversation, the collector checks IndexedDB for an already-saved record for that URL. If found, it advances the queue from that saved record instead of downloading and scanning the same conversation again.
+- `d5bed8a6cf0d314e6de48a1bc0ca056b665ed0ae` — if the recovery lookup itself fails, the queue now pauses with an explicit warning rather than treating the conversation as a capture failure and silently advancing.
+- `101227340a108334f3049a6996d1fd2678baac5f` and `9e0d72dec82b3d0cd9bbe4d0e597d06f8d416900` — synchronized the main bootstrap changes into the checked-in Chrome install folder.
+- Source/install parity must be checked again after the final sync commit.
+
+### Intended recovery behavior
+The project queue stores conversation records in IndexedDB and its current index in `chrome.storage.local`. If the browser closes after the record write but before the queue index write, the next page load can now detect the saved record and advance without repeating the full scan/download. If IndexedDB cannot be read, the collector pauses rather than guessing whether the conversation was already captured.
+
+### Verification boundaries
+- This recovery path is new and has not yet been validated by CI or a real browser restart.
+- Automated tests still do not simulate a real IndexedDB transaction interrupted between the record write and the queue-state write.
+- A storage failure while committing queue progress remains a boundary requiring a dedicated failure-injection test; do not claim crash-proof exactly-once execution.
+- Live SPA navigation and attachment download behavior still require official browser testing.
+
+### Next
+1. Poll the latest push workflow after the queue guards, recovery changes, and package sync.
+2. Add focused tests for duplicate queue calls, storage-write failures, and recovery from an already-saved record.
+3. Review ZIP paths and duplicate-entry protection.
+4. Only prepare the one browser-test ZIP after current CI and source/install parity are confirmed.
