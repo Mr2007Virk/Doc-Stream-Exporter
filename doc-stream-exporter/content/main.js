@@ -216,12 +216,39 @@
         DSX.ui.toast(error.message, 9000);
         return;
       }
-      const latest = await DSX.project.getState();
-      if (latest && latest.status === 'running') {
-        await DSX.project.failCurrent(latest, error.message || String(error));
-        DSX.ui.toast('A conversation could not be captured; continuing and recording the failure.', 6500);
-        await continueProjectCollection();
-      } else DSX.ui.toast('Project collection stopped: ' + (error.message || String(error)), 8000);
+      let latest;
+      try {
+        latest = await DSX.project.getState();
+        if (latest && latest.status === 'running') {
+          const pending = DSX.project.current(latest);
+          // If IndexedDB committed but the queue-state write failed, do not mark
+          // this conversation failed and advance past a valid saved record.
+          let saved = [];
+          if (pending) {
+            try { saved = await DSX.project.getRecords([pending.url]); }
+            catch (recoveryError) {
+              DSX.ui.toast('The queue was paused because saved archive state could not be verified. Nothing was skipped. ' + (recoveryError.message || String(recoveryError)), 9000);
+              return;
+            }
+          }
+          if (saved.length) {
+            try {
+              await DSX.project.completeCurrent(latest, saved[0]);
+              DSX.ui.toast('Recovered a conversation saved before the queue-state update failed.', 5000);
+              await continueProjectCollection();
+              return;
+            } catch (stateError) {
+              DSX.ui.toast('A conversation is saved, but queue state could not be updated. The queue was paused to avoid losing it. ' + (stateError.message || String(stateError)), 9000);
+              return;
+            }
+          }
+          await DSX.project.failCurrent(latest, error.message || String(error));
+          DSX.ui.toast('A conversation could not be captured; continuing and recording the failure.', 6500);
+          await continueProjectCollection();
+        } else DSX.ui.toast('Project collection stopped: ' + (error.message || String(error)), 8000);
+      } catch (stateError) {
+        DSX.ui.toast('The queue was paused because its state could not be read safely. ' + (stateError.message || String(stateError)), 9000);
+      }
     }
   }
 
