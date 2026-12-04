@@ -389,6 +389,13 @@ function handleAuthPort(port) {
   });
 }
 
+if (chrome.action && chrome.action.onClicked) chrome.action.onClicked.addListener((tab) => {
+  if (!tab || !tab.id) return;
+  chrome.tabs.sendMessage(tab.id, { type: 'dsx:toggle-panel' }).catch(() => {
+    // The active tab is not a supported page or the content script is not ready.
+  });
+});
+
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name === 'dsx-export') handleExportPort(port);
   else if (port.name === 'dsx-auth') handleAuthPort(port);

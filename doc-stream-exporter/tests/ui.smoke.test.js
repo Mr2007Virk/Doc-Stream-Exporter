@@ -6,8 +6,7 @@ try { ({ JSDOM } = require('jsdom')); } catch (e) { JSDOM = null; }
 test('UI smoke: panel mounts, dialog renders, local export builds a ZIP', { skip: !JSDOM && 'jsdom not installed' }, async () => {
   const dom = new JSDOM(`<!doctype html><html><head><title>My chat - ChatGPT</title></head><body><main>
     <div data-message-author-role="user" data-message-id="u1"><div>Hello there</div></div>
-    <div data-message-author-role="assistant" data-message-id="a1"><p>Hi! Here is a file.</p><p>Second paragraph</p></div>
-    <a href="https://files.oaiusercontent.com/x/report.pdf">report.pdf</a>
+    <div data-message-author-role="assistant" data-message-id="a1"><p>Hi! Here is a file.</p><p>Second paragraph</p><a href="https://files.oaiusercontent.com/x/report.pdf">report.pdf</a></div>
   </main></body></html>`, { url: 'https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc', pretendToBeVisual: true });
   const w = dom.window;
 
@@ -53,6 +52,15 @@ test('UI smoke: panel mounts, dialog renders, local export builds a ZIP', { skip
   const found = DSX.discoverDomAttachments(w.document.body);
   assert.strictEqual(found.length, 1);
   assert.strictEqual(found[0].name, 'report.pdf');
+  assert.strictEqual(found[0].messageId, 'a1');
+  assert.deepStrictEqual(found[0].messageRefs, ['id:a1']);
+
+  // Toolbar panel starts hidden and can be opened/closed from the action.
+  const panel = host.shadowRoot.querySelector('.panel');
+  assert.strictEqual(panel.style.display, 'none');
+  assert.strictEqual(DSX.ui.togglePanel(), true);
+  assert.strictEqual(panel.style.display, '');
+  assert.strictEqual(DSX.ui.togglePanel(), false);
 
   // dialog renders
   DSX.ui.openExport({ segments: segs.map((s, i) => ({ id: i + 1, text: s.text })), attachments: [], title: 'My chat', sourceUrl: location.href });

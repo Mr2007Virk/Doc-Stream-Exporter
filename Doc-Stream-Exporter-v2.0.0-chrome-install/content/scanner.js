@@ -26,7 +26,7 @@
   }
 
   function keyFor(node, text) {
-    const id = node.getAttribute && node.getAttribute('data-message-id');
+    const id = node.getAttribute && (node.getAttribute('data-message-id') || node.getAttribute('data-id'));
     if (id) return 'id:' + id;
     return 't:' + text.slice(0, 120);
   }
@@ -42,18 +42,40 @@
       if (raw.length < 2) return;
       lastKept = node;
       const who = node.matches(WRAPPER_SELECTOR) ? speakerOf(node) : '';
-      const text = who ? `${who}:\n\n${raw}` : raw;
-      out.push({ key: keyFor(node, raw), text });
+      const key = keyFor(node, raw);
+      const messageId = node.getAttribute('data-message-id') || node.getAttribute('data-id') || null;
+      const timeNode = node.querySelector && node.querySelector('time[datetime]');
+      const timestamp = node.getAttribute('data-message-created-at') || node.getAttribute('data-timestamp') || (timeNode && timeNode.getAttribute('datetime')) || null;
+      const role = node.getAttribute('data-message-author-role') || (who === 'You' ? 'user' : who === 'ChatGPT' || who === 'Gemini' ? 'assistant' : null);
+      const text = who ? who + ':\n\n' + raw : raw;
+      out.push({ key, id: messageId || key, messageId, messageRef: key, timestamp, createdAt: timestamp, role, text });
     });
     return out;
   };
 
   S.findScrollableAncestor = function (el) {
-    let n = el;
-    while (n && n !== document.documentElement) {
-      const st = getComputedStyle(n);
-      if (/(auto|scroll|overlay)/.test(st.overflowY) && n.scrollHeight > n.clientHeight + 4) return n;
-      n = n.parentElement;
+    const isScrollable = (node) => {
+      if (!node || !node.scrollHeight || !node.clientHeight || node.scrollHeight <= node.clientHeight + 4) return false;
+      const style = g.getComputedStyle ? g.getComputedStyle(node) : getComputedStyle(node);
+      return /(auto|scroll|overlay)/.test(style.overflowY || '');
+    };
+
+    // Prefer a nested conversation scroller when the host places the actual
+    // message history inside <main> instead of making <main> itself scroll.
+    if (el && el.querySelectorAll) {
+      const nested = Array.from(el.querySelectorAll('*')).filter((node) =>
+        isScrollable(node) && node.querySelector(WRAPPER_SELECTOR)
+      );
+      if (nested.length) {
+        nested.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
+        return nested[0];
+      }
+    }
+
+    let node = el;
+    while (node && node !== document.documentElement) {
+      if (isScrollable(node)) return node;
+      node = node.parentElement;
     }
     return document.scrollingElement || document.documentElement;
   };
@@ -79,50 +101,102 @@
     const map = new Map();
     const order = [];
     const attachments = [];
-    const seenAtt = new Set();
+    const attachmentMap = new Map();
 
     const harvest = () => {
       S.extractSegments(root).forEach((s) => {
-        if (!map.has(s.key)) { map.set(s.key, s.text); order.push(s.key); }
-        else if (s.text.length > map.get(s.key).length) map.set(s.key, s.text);
+        const previous = map.get(s.key);
+        if (!previous) { map.set(s.key, s); order.push(s.key); }
+        else if (s.text.length > previous.text.length) map.set(s.key, Object.assign({}, previous, s));
       });
       if (hooks.onStep) {
         (hooks.onStep(root) || []).forEach((a) => {
           const k = a.id || a.url;
-          if (k && !seenAtt.has(k)) { seenAtt.add(k); attachments.push(a); }
+          if (!k) return;
+          const previous = attachmentMap.get(k);
+          if (!previous) {
+            if (a.messageId) a.messageIds = a.messageIds || [a.messageId];
+            attachmentMap.set(k, a);
+            attachments.push(a);
+          } else {
+            const related = a.messageId || (Array.isArray(a.messageIds) && a.messageIds[0]);
+            if (related) {
+              previous.messageIds = previous.messageIds || (previous.messageId ? [previous.messageId] : []);
+              if (!previous.messageIds.includes(related)) previous.messageIds.push(related);
+            }
+            (a.messageRefs || (a.messageRef ? [a.messageRef] : [])).forEach((ref) => {
+              previous.messageRefs = previous.messageRefs || (previous.messageRef ? [previous.messageRef] : []);
+              if (!previous.messageRefs.includes(ref)) previous.messageRefs.push(ref);
+            });
+          }
         });
       }
     };
 
     const startTop = scroller.scrollTop;
-    scroller.scrollTop = 0;
-    await sleep(350);
-    await S.expandTruncated(root);
-    harvest();
-
     let stalls = 0;
-    for (let step = 0; step < 800; step++) {
-      const before = scroller.scrollTop;
-      scroller.scrollTop = before + Math.max(200, scroller.clientHeight * 0.8);
-      await sleep(220);
+    let reachedEnd = false;
+    let stalledBeforeEnd = false;
+    let limitReached = true;
+    let steps = 0;
+    try {
+      scroller.scrollTop = 0;
+      await sleep(350);
+      await S.expandTruncated(root);
       harvest();
-      const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
-      if (scroller.scrollTop === before) stalls++; else stalls = 0;
-      if (hooks.onProgress) hooks.onProgress({ segments: order.length, attachments: attachments.length });
-      if (atEnd || stalls >= 3) {
-        await sleep(400); // let the last lazy chunk render
-        harvest();
-        break;
-      }
-    }
-    scroller.scrollTop = startTop;
 
-    const segments = order.map((k, i) => ({ id: i + 1, text: map.get(k) }));
-    if (!segments.length) {
-      const t = (root.innerText || '').trim();
-      if (t) segments.push({ id: 1, text: t });
+      for (let step = 0; step < 800; step++) {
+        steps = step + 1;
+        const before = scroller.scrollTop;
+        scroller.scrollTop = before + Math.max(200, scroller.clientHeight * 0.8);
+        await sleep(220);
+        harvest();
+        const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
+        if (scroller.scrollTop === before) stalls++; else stalls = 0;
+        if (hooks.onProgress) hooks.onProgress({ segments: order.length, attachments: attachments.length });
+        if (atEnd || stalls >= 3) {
+          reachedEnd = atEnd;
+          stalledBeforeEnd = !atEnd;
+          limitReached = false;
+          await sleep(400); // let the last lazy chunk render
+          harvest();
+          break;
+        }
+      }
+    } finally {
+      // Restore the user's position even if expansion, harvesting or a hook fails.
+      scroller.scrollTop = startTop;
     }
-    return { segments, attachments };
+
+    const segments = order.map((k, i) => {
+      const item = map.get(k);
+      return Object.assign({}, item, { id: item.id || i + 1, order: i + 1 });
+    });
+    const warnings = [];
+    if (stalledBeforeEnd) warnings.push('Scanning stopped before the bottom of the conversation could be confirmed.');
+    if (limitReached) warnings.push('The scan reached its safety limit before confirming the end of the conversation.');
+    if (!segments.length && (root.innerText || '').trim()) {
+      segments.push({ id: 1, order: 1, text: (root.innerText || '').trim() });
+      warnings.push('No structured message sections were detected; captured visible page text as a fallback.');
+    }
+    const missingMessageIdCount = segments.filter((s) => !s.messageId).length;
+    const missingTimestampCount = segments.filter((s) => !s.timestamp).length;
+    const unlinkedAttachmentCount = attachments.filter((a) => !(a.messageRef || (a.messageRefs && a.messageRefs.length) || (a.messageIds && a.messageIds.length))).length;
+    if (missingMessageIdCount) warnings.push(missingMessageIdCount + ' message(s) had no stable source message ID.');
+    if (missingTimestampCount) warnings.push(missingTimestampCount + ' message(s) had no source timestamp; captured order is retained.');
+    if (unlinkedAttachmentCount) warnings.push(unlinkedAttachmentCount + ' attachment(s) could not be linked to a specific message.');
+    const capture = {
+      complete: reachedEnd && !stalledBeforeEnd && !limitReached,
+      reason: reachedEnd ? 'reached_end' : stalledBeforeEnd ? 'scroll_stalled' : 'scan_limit',
+      steps,
+      segmentCount: segments.length,
+      attachmentCount: attachments.length,
+      missingMessageIdCount,
+      missingTimestampCount,
+      unlinkedAttachmentCount,
+      warnings
+    };
+    return { segments, attachments, capture };
   };
 
   /** Candidate content areas for the "Browse sections" picker. */

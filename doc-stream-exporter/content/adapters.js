@@ -45,75 +45,10 @@
   /* ---------- ChatGPT ---------- */
   const SANDBOX_RE = /sandbox:(\/[^\s)"'\]]+)/g;
 
-  /** Pure function: ChatGPT /backend-api/conversation/<id> JSON -> {segments, attachments, title}. */
-  function parseChatGPTConversation(json) {
-    const mapping = (json && json.mapping) || {};
-    const chain = [];
-    const seen = new Set();
-    let id = json && json.current_node;
-    while (id && mapping[id] && !seen.has(id)) { seen.add(id); chain.push(mapping[id]); id = mapping[id].parent; }
-    chain.reverse();
-
-    const segments = [];
-    const attachments = [];
-    const byKey = new Map();
-    const addAtt = (a) => {
-      const key = a.source === 'sandbox' ? 'sandbox:' + a.sandboxPath : a.id;
-      const prev = byKey.get(key);
-      if (prev) {
-        if (a.source === 'upload') { prev.name = a.name; prev.mime = a.mime || prev.mime; prev.size = a.size || prev.size; }
-        return;
-      }
-      byKey.set(key, a);
-      attachments.push(a);
-    };
-
-    chain.forEach((node) => {
-      const m = node.message;
-      if (!m) return;
-      const role = m.author && m.author.role;
-      if (role !== 'user' && role !== 'assistant' && role !== 'tool') return;
-      if (m.metadata && m.metadata.is_visually_hidden_from_conversation) return;
-      const lines = [];
-      const content = m.content || {};
-      if (Array.isArray(content.parts)) {
-        content.parts.forEach((part) => {
-          if (typeof part === 'string') { if (part) lines.push(part); return; }
-          if (!part || typeof part !== 'object') return;
-          if (part.content_type === 'image_asset_pointer' && part.asset_pointer) {
-            const fid = String(part.asset_pointer).replace(/^[a-z-]+:\/\//i, '');
-            const name = `image-${fid.slice(-8)}.png`;
-            addAtt({ id: fid, name, mime: 'image/png', size: part.size_bytes || 0, source: 'image', messageId: m.id });
-            lines.push(`[Image: ${name}]`);
-          } else if (typeof part.text === 'string' && part.text) lines.push(part.text);
-        });
-      } else if (typeof content.text === 'string' && content.text) lines.push(content.text);
-
-      ((m.metadata && m.metadata.attachments) || []).forEach((a) => {
-        if (!a || !a.id) return;
-        addAtt({ id: a.id, name: a.name || a.id, mime: a.mime_type || a.mimeType || '', size: a.size || 0, source: 'upload', messageId: m.id });
-        lines.push(`[Attachment: ${a.name || a.id}]`);
-      });
-
-      const text = lines.join('\n').trim();
-      if (!text) return;
-      let mm;
-      SANDBOX_RE.lastIndex = 0;
-      while ((mm = SANDBOX_RE.exec(text))) {
-        const path = mm[1];
-        addAtt({ id: 'sandbox' + path, name: path.split('/').pop() || 'file', mime: '', size: 0, source: 'sandbox', sandboxPath: path, messageId: m.id });
-      }
-      const label = role === 'user' ? 'You' : role === 'assistant' ? 'ChatGPT' : 'Tool';
-      segments.push({ text: `${label}:\n\n${text}`, role });
-    });
-    return { segments, attachments, title: (json && json.title) || '' };
-  }
-
   const chatgpt = {
     id: 'chatgpt',
     label: 'ChatGPT',
     matches: () => /(^|\.)chatgpt\.com$|(^|\.)chat\.openai\.com$/.test(location.hostname),
-    parse: parseChatGPTConversation,
     getConversationId() {
       const m = location.pathname.match(/\/c\/([0-9a-f-]{20,})/i);
       return m ? m[1] : '';
@@ -130,15 +65,6 @@
       const did = (document.cookie.match(/(?:^|;\s*)oai-did=([^;]+)/) || [])[1];
       if (did) h['oai-device-id'] = did;
       return h;
-    },
-    async fetchConversation() {
-      const cid = this.getConversationId();
-      if (!cid) throw new Error('Open a conversation first (the address should contain /c/...).');
-      const res = await fetch(`/backend-api/conversation/${cid}`, { credentials: 'include', headers: await this.headers() });
-      if (!res.ok) throw new Error(`ChatGPT API returned HTTP ${res.status}.`);
-      const parsed = parseChatGPTConversation(await res.json());
-      parsed.attachments.forEach((a) => { a.conversationId = cid; });
-      return parsed;
     },
     async download(att) {
       const cid = att.conversationId || this.getConversationId();
@@ -178,6 +104,11 @@
   const MIME_BY_EXT = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', csv: 'text/csv', txt: 'text/plain', md: 'text/markdown', json: 'application/json', zip: 'application/zip', html: 'text/html', xml: 'application/xml', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm' };
   const MSG_SCOPE = '[data-message-author-role], user-query, model-response, message-content, article';
 
+  function safeDecode(value) {
+    try { return decodeURIComponent(value); }
+    catch (_) { return value; }
+  }
+
   function guessMime(name) {
     const m = /\.([a-z0-9]+)(\?|#|$)/i.exec(name || '');
     return (m && MIME_BY_EXT[m[1].toLowerCase()]) || '';
@@ -186,12 +117,29 @@
   DSX.discoverDomAttachments = function (root) {
     root = root || document.body;
     const found = [];
-    const seen = new Set();
+    const byUrl = new Map();
     const isOwn = (n) => DSX.uiHost && DSX.uiHost.contains(n);
-    const add = (url, name, source) => {
-      if (!url || seen.has(url)) return;
-      seen.add(url);
-      found.push({ id: url, url, name: DSX.sanitizeFilename(name, 'file-' + (found.length + 1)), mime: guessMime(name) || guessMime(url), size: 0, source });
+    const add = (url, name, source, element) => {
+      if (!url) return;
+      const message = element && element.closest ? element.closest('[data-message-id], [data-message-author-role], user-query, model-response, message-content, article') : null;
+      const messageId = message && (message.getAttribute('data-message-id') || message.getAttribute('data-id') || message.id) || null;
+      const messageText = message ? (message.innerText || message.textContent || '').trim() : '';
+      const messageRef = messageId ? 'id:' + messageId : messageText ? 't:' + messageText.slice(0, 120) : null;
+      const previous = byUrl.get(url);
+      if (previous) {
+        if (messageId) {
+          previous.messageIds = previous.messageIds || [];
+          if (!previous.messageIds.includes(messageId)) previous.messageIds.push(messageId);
+        }
+        if (messageRef) {
+          previous.messageRefs = previous.messageRefs || [];
+          if (!previous.messageRefs.includes(messageRef)) previous.messageRefs.push(messageRef);
+        }
+        return;
+      }
+      const item = { id: url, url, name: DSX.sanitizeFilename(name, 'file-' + (found.length + 1)), mime: guessMime(name) || guessMime(url), size: 0, source, messageId, messageIds: messageId ? [messageId] : [], messageRef, messageRefs: messageRef ? [messageRef] : [], messageRole: message && message.getAttribute('data-message-author-role') || null };
+      byUrl.set(url, item);
+      found.push(item);
     };
 
     root.querySelectorAll('a[href]').forEach((a) => {
@@ -201,8 +149,8 @@
       if (href.split('#')[0] === location.href.split('#')[0]) return;
       const isFile = a.hasAttribute('download') || FILE_EXT.test(href) || /(oaiusercontent|googleusercontent)\.com/.test(href);
       if (!isFile) return;
-      const fromUrl = decodeURIComponent((new URL(href).pathname.split('/').pop() || '').slice(0, 120));
-      add(href, a.getAttribute('download') || fromUrl || (a.textContent || '').trim(), 'dom');
+      const fromUrl = safeDecode((new URL(href).pathname.split('/').pop() || '').slice(0, 120));
+      add(href, a.getAttribute('download') || fromUrl || (a.textContent || '').trim(), 'dom', a);
     });
 
     root.querySelectorAll('img[src]').forEach((img) => {
@@ -212,9 +160,9 @@
       const w = img.naturalWidth || img.width || 0;
       if (w && w < 64) return; // icons, avatars
       if (/avatar|profile|favicon|emoji/i.test(`${img.alt} ${img.className} ${src}`)) return;
-      const fromUrl = decodeURIComponent((new URL(src, location.href).pathname.split('/').pop() || ''));
+      const fromUrl = safeDecode((new URL(src, location.href).pathname.split('/').pop() || ''));
       const base = (img.alt || '').trim() || fromUrl || 'image';
-      add(src, FILE_EXT.test(base) ? base : base.slice(0, 60) + '.png', 'dom');
+      add(src, FILE_EXT.test(base) ? base : base.slice(0, 60) + '.png', 'dom', img);
     });
     return found;
   };

@@ -28,6 +28,12 @@
       renderSegments();
     } });
     el.segStat = h('span', { class: 'hint' });
+    const captureWarnings = data.capture && Array.isArray(data.capture.warnings) ? data.capture.warnings : [];
+    el.captureNotice = captureWarnings.length
+      ? h('div', { class: 'warn', text: 'Capture warning: ' + captureWarnings.join(' ') })
+      : data.capture && data.capture.complete === true
+        ? h('div', { class: 'hint', text: 'Capture reached the end of the available source.' })
+        : h('div', { class: 'warn', text: 'Capture completeness has not been verified. Review the selected content before exporting.' });
 
     function renderSegments() {
       el.segList.textContent = '';
@@ -291,6 +297,7 @@
       h('header', {}, h('h2', { text: 'Export conversation' }), h('button', { class: 'x', title: 'Close', text: '×', onclick: () => UI.closeExport() })),
       h('div', { class: 'scroll' },
         h('div', { class: 'sec' }, h('h3', { text: 'Content' }),
+          el.captureNotice,
           h('div', { class: 'bar' }, h('label', { class: 'row' }, el.segAll, 'All sections'), el.segStat), el.segList),
         h('div', { class: 'sec' }, h('h3', { text: 'Attached files' }),
           h('div', { class: 'bar' }, h('label', { class: 'row' }, el.attAll, 'All files'), el.attStat, h('span', { class: 'grow' }), el.detect, el.rescan),
