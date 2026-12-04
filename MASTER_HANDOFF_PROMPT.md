@@ -1135,3 +1135,75 @@ S1 must explicitly exercise all three prior queue states. S9 and S10 must verify
 Implement only the approved harness, regression tests, and exact dev dependency. Run the focused test file on Node 20.20.2, then run independent checks that do not require the expected-red regression suite to pass. Do not change production code to make the tests green. Stop after the test implementation report and wait for separate approval before designing or implementing the production fix.
 
 The eventual production fix must preserve the prior committed archive until the replacement collection is safely committed. Do not simply remove `clearRecords()` or reverse the two writes. Revisit the staged-record/generation/commit-marker direction in section 38 after the regression tests establish the required invariants.
+
+
+---
+
+## 45. Stage 1 regression tests implemented in scratch copy (2026-12-04)
+
+### Reported execution status
+
+The user supplied Claude's Stage 1 implementation report and uploaded:
+- `stage1-tests.patch`
+- `tests/helpers/collection-harness.js`
+- `tests/project.begin-failure.test.js`
+
+The uploaded artifacts were inspected by GPT-6. Their contents align with the reported four-file change set and include the exact `fake-indexeddb@6.2.8` dependency. GPT-6 did not execute the test suite and did not independently reproduce Claude's reported command results. Treat the run results below as Claude-reported evidence, not independent verification.
+
+Claude reports the patch was created against a fresh scratch copy of the ZIP carrying commit `3c9bcc544a1f6e73ad61d281307f263d0566f797`, not directly in the GitHub repository. The working-copy changes were not committed or pushed.
+
+### Files in the supplied patch
+
+| File | Change |
+|---|---|
+| `tests/helpers/collection-harness.js` | New harness using `fake-indexeddb`, simulated Chrome storage/page/scanner/UI, failure injection, module reload, raw-record snapshots and ZIP inspection |
+| `tests/project.begin-failure.test.js` | New 38-test Stage 1 suite |
+| `package.json` | Adds exact dev dependency `fake-indexeddb: 6.2.8` |
+| `package-lock.json` | Adds the matching locked package entry and integrity hash |
+
+No production code was included in the supplied patch. Claude reports that production code, docs, configuration and the install folder remained identical to the ZIP, except for the two package files. This is the scratch-copy report; it is not a statement about current GitHub contents.
+
+### Reported test results (Node 20.20.2)
+
+Claude reports:
+- New Stage 1 suite: 38 tests; 24 passed, 14 failed.
+- All 14 failures were deterministic and expected against the unfixed implementation.
+- Existing suite: 51/51 passed.
+- Combined run: 75 passed, 14 failed.
+- `npm ci`: passed.
+- `npm run check`: passed.
+- `npm run pack`: passed in a throwaway copy; install folder matched.
+- `npm audit --audit-level=high`: zero vulnerabilities.
+
+The 14 expected regression failures are:
+- S1 state-save rejection: prior paused, running, and complete queues (3 failures).
+- S3b late abort without an error event: prior paused, running, and complete queues (3 failures).
+- S4 simulated interruption/reload: prior paused, running, and complete queues (3 failures).
+- S6 overlapping query/hash URL variants with a rejected state save: prior paused, running, and complete queues (3 failures).
+- S11 resume/export after failed start: prior paused and running queues (2 failures).
+
+Reported passing coverage includes the harness controls, S0, S2, S3a, S5, S8, S9, and S10, plus the unrelated-record S6 checks.
+
+### Additional throwaway experiments reported
+
+Claude reports two temporary production edits were tested only in throwaway copies:
+- Adding `onabort` handling made S3b pass.
+- Removing `clearRecords()` made S1, S4, S6 and S11 pass, but caused S5, S9 and S10 to fail.
+
+This supports the earlier warning that simply removing the initial clear is not a valid fix. These were reported throwaway experiments; no production fix was retained.
+
+### Limitations and test-design qualifications
+
+- S2 injects a genuine IndexedDB `ConstraintError` by attempting a duplicate `add()` after an earlier delete request has succeeded. The transaction rollback is real within fake-indexeddb, but this is an engineered failure, not a naturally occurring delete failure.
+- S8 tests a version mismatch (`VersionError`), not disk, permission, quota, or general storage failures.
+- S4 simulates an operation that remains pending and then reloads modules over shared fake storage/database state. It is not a browser/process crash or a durability test.
+- S11 covers paused and running queues only. The report says the current product has no resume/re-export path for a complete queue; complete-queue record preservation remains covered by S1/S4/S6.
+- Real Chrome, live ChatGPT pages, multiple tabs, and GitHub Actions were not tested.
+- UI and scanner behavior are simulated in the harness; S9/S10 do run the real `main.js` bootstrap/download flow against those stubs.
+- GPT-6's artifact review found the harness and tests implement the intended broad design, but did not execute them. The test run and throwaway experiment results remain attributed to Claude.
+
+### Current authorization and next gate
+
+The Stage 1 tests-only implementation is complete according to Claude's report and the supplied patch. Keep all four changes uncommitted and outside GitHub until separately reviewed and approved for integration.
+
+**No production fix is authorized by this section.** The next step is a design review of the smallest safe production fix, using the regression tests to preserve the old archive until the new collection is safely committed. Do not remove `clearRecords()` as a standalone fix, reverse the two writes, or start Stage 2. Before integrating the tests, verify the patch base against the current branch HEAD and rerun the reported checks on the actual repository state.
