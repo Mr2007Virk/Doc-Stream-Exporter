@@ -257,16 +257,28 @@
       const id = encodeURIComponent(att.id);
       const candidates = att.source === 'sandbox'
         ? ['/backend-api/conversation/' + cid + '/interpreter/download?message_id=' + encodeURIComponent(att.messageId) + '&sandbox_path=' + encodeURIComponent(att.sandboxPath)]
-        : ['/backend-api/files/download/' + id + '?conversation_id=' + cid + '&inline=false', '/backend-api/files/' + id + '/download'];
+        : [
+            '/backend-api/files/download/' + id + '?conversation_id=' + cid + '&inline=false',
+            '/backend-api/files/download/' + id + '?conversation_id=' + cid + '&inline=true',
+            '/backend-api/files/' + id + '/download',
+            '/backend-api/files/' + id + '/content'
+          ];
       let lastErr = new Error('No download endpoint answered.');
       for (const path of candidates) {
         try {
           const res = await fetch(path, { credentials: 'include', headers });
           if (!res.ok) { lastErr = new Error('HTTP ' + res.status); continue; }
+          const ctype = (res.headers.get('content-type') || '').toLowerCase();
+          if (ctype && !ctype.includes('application/json')) {
+            return { bytes: new Uint8Array(await res.arrayBuffer()), mime: ctype };
+          }
           const j = await res.json();
           const url = j.download_url || j.url;
-          if (!url) { lastErr = new Error(j.error_code || j.status || 'No download_url in response'); continue; }
-          return await DSX.fetchBinary(url, { headers });
+          if (url) return await DSX.fetchBinary(url, { headers });
+          if (typeof j.content === 'string') {
+            return { bytes: new TextEncoder().encode(j.content), mime: j.mime_type || 'text/plain' };
+          }
+          lastErr = new Error(j.error_code || j.status || 'No download_url in response');
         } catch (e) { lastErr = e; }
       }
       throw lastErr;

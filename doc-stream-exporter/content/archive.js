@@ -105,6 +105,10 @@
       if (seenStatements.has(key)) continue;
       const rule = KNOWLEDGE_RULES.find((item) => item.pattern.test(statement));
       if (!rule) continue;
+      if (rule.type === 'personal_context') {
+        if (statement.length < 24 && !/\bremember that\b/i.test(statement)) continue;
+        if (/^(i have done (that|this|it)|i('m| am) (ready|done|here|back|ok|okay)|i did (that|it)|i use (it|this|that))[.!]?$/i.test(statement)) continue;
+      }
       seenStatements.add(key);
       results.push({ type: rule.type, statement });
     }

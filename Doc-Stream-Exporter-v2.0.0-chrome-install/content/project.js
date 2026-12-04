@@ -18,6 +18,29 @@
     return (text || title).replace(/\s+/g, ' ').trim().slice(0, 180);
   }
 
+  function cleanProjectCardTitle(anchor) {
+    if (!anchor) return 'Project conversation';
+    // Prefer explicit title/heading child if ChatGPT renders multi-line project cards (avatar + title + snippet + date)
+    if (anchor.querySelectorAll) {
+      const titleEl = anchor.querySelector('[data-testid*="title" i], h1, h2, h3, h4, strong, [class*="font-semibold"], [class*="font-medium"]');
+      if (titleEl) {
+        const t = (titleEl.innerText || titleEl.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t && !/^[A-Z]{1,2}$/.test(t)) return t.slice(0, 180);
+      }
+    }
+    const rawLines = String(anchor.innerText || anchor.textContent || '')
+      .split(/\r?\n+/)
+      .map((l) => l.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    const filtered = rawLines.filter((l, idx) => {
+      if (idx === 0 && /^[A-Z]{1,2}$/.test(l) && rawLines.length > 1) return false;
+      if (/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}(,\s*\d{4})?$/i.test(l) && rawLines.length > 1) return false;
+      return true;
+    });
+    if (filtered.length) return filtered[0].slice(0, 180);
+    return cleanLabel(anchor) || 'Project conversation';
+  }
+
   function extractProjectSlug(pathname) {
     const m = String(pathname || '').match(/^\/g\/(g-p-[^/]+)/i);
     return m ? m[1].toLowerCase() : null;
@@ -367,7 +390,7 @@
         pageConversations.push({
           id: href,
           url: href,
-          title: cleanLabel(anchor) || 'Project conversation',
+          title: cleanProjectCardTitle(anchor),
           source: 'project-page',
           platform: 'ChatGPT',
           createdAt: createdAt || null,
@@ -605,7 +628,10 @@
     if (!state || state.status !== 'running' || !current || current.status !== 'pending') {
       throw new Error('There is no pending conversation in this collection to complete.');
     }
-    const recordPayload = Object.assign({}, record, { url: current.url, title: current.title, exportOrder: current.exportOrder });
+    const resolvedTitle = (record && typeof record.title === 'string' && record.title.trim())
+      ? record.title.trim()
+      : current.title;
+    const recordPayload = Object.assign({}, record, { url: current.url, title: resolvedTitle, exportOrder: current.exportOrder });
     if (state.collectionId !== undefined) recordPayload.collectionId = state.collectionId;
     await P.saveRecord(recordPayload);
     // Persist a separate next-state snapshot first. If Chrome storage rejects
@@ -613,7 +639,7 @@
     // the already-committed IndexedDB record without an accidental skip.
     const nextState = Object.assign({}, state, {
       conversations: state.conversations.map((item, index) => index === state.index
-        ? Object.assign({}, item, { status: 'complete', error: null })
+        ? Object.assign({}, item, { title: resolvedTitle, status: 'complete', error: null })
         : Object.assign({}, item)),
       index: state.index + 1
     });

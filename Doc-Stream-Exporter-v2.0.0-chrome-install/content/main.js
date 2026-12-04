@@ -102,7 +102,11 @@
       createdAt: state.startedAt, completedAt: state.completedAt,
       exportOrder: state.conversations.map((c) => ({ order: c.exportOrder, title: c.title, url: c.url, status: c.status, error: c.error || null })),
       failedConversations: state.conversations.filter((c) => c.status === 'failed').map((c) => ({ url: c.url, title: c.title, error: c.error || null })),
-      captureMethod: 'Rendered page scanning; only content and files accessible in the browser were captured.',
+      captureMethod: records.some((r) => r.capture && r.capture.method === 'session_conversation_tree')
+        ? (records.every((r) => r.capture && r.capture.method === 'session_conversation_tree')
+          ? 'Zero-cost browser-session conversation tree (active chain + alternate branches); only content and files accessible to the signed-in session were captured.'
+          : 'Hybrid zero-cost browser-session conversation tree + rendered-DOM scanning; only content and files accessible in the browser were captured.')
+        : 'Rendered page scanning; only content and files accessible in the browser were captured.',
       captureCompleteness: {
         completedConversationCount: completed.length,
         failedConversationCount: state.conversations.filter((c) => c.status === 'failed').length,
@@ -307,7 +311,9 @@
         progress.update(null, current.title + ' — file ' + (i + 1) + ' of ' + scan.attachments.length);
       }
       if (scan.createdAt && !current.createdAt) current.createdAt = scan.createdAt;
+      const authoritativeTitle = (scan.title && String(scan.title).trim()) || current.title;
       await DSX.project.completeCurrent(state, {
+        title: authoritativeTitle,
         capturedAt: new Date().toISOString(), createdAt: scan.createdAt || current.createdAt || null,
         segments: scan.segments, attachments, capture: scan.capture
       });

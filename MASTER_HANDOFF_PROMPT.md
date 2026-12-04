@@ -1207,3 +1207,11 @@ This supports the earlier warning that simply removing the initial clear is not 
 The Stage 1 tests-only implementation is complete according to Claude's report and the supplied patch. Keep all four changes uncommitted and outside GitHub until separately reviewed and approved for integration.
 
 **No production fix is authorized by this section.** The next step is a design review of the smallest safe production fix, using the regression tests to preserve the old archive until the new collection is safely committed. Do not remove `clearRecords()` as a standalone fix, reverse the two writes, or start Stage 2. Before integrating the tests, verify the patch base against the current branch HEAD and rerun the reported checks on the actual repository state.
+
+## 47. Live Chrome Verification & Baseline Cross-Check Completed (2026-12-04)
+
+### Live Chrome Project Export Cross-Checked Against `v2.0.0` Baselines (`project-archive_2026-12-04_2158`)
+- **`Extension Activation Design`:** Exported **`2,548` sections (`12,614,029 B`)** vs `2,458` baseline sections (`+90` alternate/regenerated branch turns recovered; `99.92%` baseline section preservation) and **`17` downloaded attachments** (including `100%` SHA-256 byte-identical matches on `Roadmap(1).pdf`, `v2.0.0-full-source.zip`, and `v2.0.0-chrome-install.zip`, plus `+13` additional project attachments recovered).
+- **`Documentation status update`:** Exported **`263` sections (`1,535,758 B`)** vs `225` baseline sections (`+38` turns; **`100.00%`** baseline section preservation) and **`5` downloaded attachments** (`100%` SHA-256 byte-identical matches across all 4 baseline files: `Roadmap(2).pdf`, `stage1-tests.patch`, `upgrade-archive-workflow.zip`, and `.verification.txt`).
+- **Post-Cross-Check Polish Applied:** Cleaned multi-line Project card titles + promoted authoritative `parsed.title` for folder naming, added `?inline=true` and `/content` fallback endpoints for `HTTP 415` `.js` script uploads, tightened `personal_context` filtering against short status acks, and made `project-manifest.json` `captureMethod` dynamic.
+
