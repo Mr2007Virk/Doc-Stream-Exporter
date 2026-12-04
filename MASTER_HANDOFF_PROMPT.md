@@ -398,7 +398,6 @@ Record observations and update this handoff after the user reports them.
 
 Do not claim browser verification before the user performs this run. Do not generate a test ZIP until the latest CI is green and the installable package has been rebuilt from the exact verified source.
 
-
 ### CI result for folder-discovery implementation
 - Run `47058010509` for code commit `f93563489620fa3603666f4cf920b13236033781` completed successfully.
 - Dependency installation: passed.
@@ -797,8 +796,7 @@ A further end-to-end logic review found a serious false-completion path: `deepSc
 - `6d2b10336d0560015588c267bb02ceb3416f7194` adds a durable `paused` queue state with a reason and timestamp. It persists a next-state snapshot before changing in-memory state.
 - `652e143140af78ce507743afc7168e2f2a35a564` makes project collection stop when `scan.capture.complete !== true`. It does not mark the conversation complete, does not move the queue index, and does not proceed to later conversations.
 - `bb151cf8719a8544400f3b6d1ede98b37c7a7c54` adds tests for durable pause behavior and rejection of pause on a non-running queue.
-- `f03f7ba0ec1c8e0416c2735ef3cebf7e3677683e` syncs `project.js` to the checked-in install folder.
-- `cfc46ad51eac99b78a6a96fe2550c545828447fe` syncs `main.js` to the checked-in install folder.
+- `f03f7ba0ec1c8e0416c2735ef3cebf7e3677683e` syncs `project.js` to the checked-in install folder.- `cfc46ad51eac99b78a6a96fe2550c545828447fe` syncs `main.js` to the checked-in install folder.
 
 ### Current limitation
 A paused queue is intentionally not auto-resumed. The user must inspect the affected conversation and start a fresh selection after addressing the scan issue. This prevents silent data loss but is not yet a polished pause/resume workflow. The partial scan is not currently saved as a resumable partial record.
@@ -1045,3 +1043,95 @@ The suite does not yet model the destructive transition with both the prior pers
 No production change was made during this test-harness review. The current IndexedDB test seam is too shallow to validate a staged transition safely. Before modifying `P.begin()`, add a focused fake IndexedDB/storage harness (or extract a small injectable persistence boundary) that can deterministically fail each stage and inspect committed records. Keep this infrastructure scoped to the collection-start invariant; do not rewrite unrelated project tests.
 
 The message-identity collision remains independently unresolved. It needs ordered snapshot-reconciliation tests and a shared identity contract between scanner segments and attachment discovery; a simple counter or text-key replacement is not an acceptable shortcut.
+
+---
+
+## 44. Collection-start failure reproduced and Stage 1 regression-test design approved (2026-12-04)
+
+### Source and verification provenance
+
+The findings in this section were reported by the user's subsequent Claude session after it inspected the project ZIP whose embedded commit is `3c9bcc544a1f6e73ad61d281307f263d0566f797`. That session reports that it read all 1,047 lines of this handoff and the relevant `project.js`, `main.js`, and tests, and ran focused experiments in a scratch folder using Node 20.20.2. The project files were reported untouched during those experiments.
+
+This handoff update records the supplied evidence; it does not claim that GPT-6 independently reproduced the experiments or that the remote branch still points to the ZIP's embedded commit. Re-fetch the branch head and source before implementation. The ZIP's embedded SHA alone cannot establish the current remote HEAD.
+
+The earlier Stage 1 design review had a partial handoff read; the later Claude report states that it read the full handoff. The historical design decisions relevant here are:
+- Section 21: recovery treats a saved record as already captured.
+- Section 38: do not merely reverse the destructive writes; consider staged records and a commit marker.
+- Section 43: the existing test seam is too shallow to validate a staged transition safely.
+
+### Confirmed collection-start behavior and correction to earlier reporting
+
+The reported current flow remains:
+
+1. `P.begin()` validates the selected URLs and format.
+2. It calls `clearRecords(selectedUrls)`.
+3. It then persists the new queue state with `setState(state)`.
+4. The caller in `main.js` navigates to the first selected conversation only after `begin()` returns.
+
+There is no staging/commit marker in this flow.
+
+Focused experiments reportedly reproduced these outcomes:
+- If deletion succeeds and the subsequent queue-state write rejects, records for overlapping URLs from the previous archive are deleted while the previous queue state remains. This was reproduced for previous queues in paused, running, and complete states.
+- In the paused-queue reproduction, resuming and recapturing the remaining conversation did not restore the missing old record; export stopped with an explicit missing-record error.
+- **Correction:** earlier notes in this handoff's surrounding discussion described export as silently dropping missing records. That description is incorrect. The supplied follow-up says `main.js` lines 63–70 stop export with a loud error. The data loss still occurs, and the queue may already be marked `complete`, leaving no retry path. Do not repeat the “silent export truncation” claim.
+- If the clear transaction is aborted after the delete request succeeds, the reported experiment found that `begin()` can remain pending because `clearRecords()` handles `onerror` but not `onabort`. The data survives that aborted transaction, but the operation hangs.
+- Simply removing `clearRecords()` is not a safe fix: the reported experiment found that a new run can treat old records as already captured, mark itself complete, skip opening the chats, and offer a ZIP containing stale data.
+- For a prior complete queue, the records can still be deleted; the report found no current code path that re-exports that old completed queue.
+
+These are reported experimental results from the supplied Claude session, not independently reproduced in this update.
+
+### Stage 1 test implementation approval
+
+The user approved a tests-only implementation with these authorized changes:
+
+- Add `tests/helpers/collection-harness.js`.
+- Add `tests/project.begin-failure.test.js`.
+- Add exact dev dependency `fake-indexeddb@6.2.8` and update `package.json` / `package-lock.json`.
+
+The package is not currently a project dependency. The reported scratch experiment found it compatible with Node 18+ and without its own dependencies. Use it with a small failure-injection wrapper rather than implementing a handwritten IndexedDB transaction simulator.
+
+The harness must:
+- Model persisted Chrome storage and IndexedDB data across module reloads.
+- Support deterministic failure injection at the relevant transition stages.
+- Snapshot and compare prior queue state and raw records, including attachment bytes.
+- Confirm each injected failure actually fired.
+- Preserve realistic transaction completion, error, and abort behavior.
+- For the late-abort case, trigger abort after the delete request succeeds; an early abort can also fire `onerror` and make a weak test pass falsely.
+- Use bounded timeouts for asynchronous tests.
+
+No TODO tests: the supplied Node 20.20.2 experiment reportedly showed that TODO test bodies still run while their failures can leave the test command exiting successfully. Regression failures must be ordinary failing tests, remain uncommitted, and be clearly reported.
+
+### Approved scenarios
+
+| ID | Scenario | Required assertion |
+|---|---|---|
+| S0 | New collection with no prior archive | New state is saved and queue is pending |
+| S1 | Queue-state save rejects, with prior queue paused, running, and complete | Prior state and all prior records remain intact for each prior state |
+| S2 | Delete request errors | Operation rejects; inspect transaction outcome and independently verify state and records |
+| S3a | Early transaction abort | Operation rejects and data remains intact |
+| S3b | Late abort after request success, without an error event | Operation settles within timeout and data remains intact |
+| S4 | Interruption between deletion and state save, followed by simulated reload | Prior state and records remain consistent; explicitly label this as simulated reload, not real crash proof |
+| S5 | State saved but navigation has not occurred | Reload/recovery behavior is defined and verified; new queue must be pending and resume at the first selected chat |
+| S6 | Overlapping selected URLs, including query-string variants, plus unrelated records | Both overlapping prior records and unrelated records are preserved on failed start |
+| S8 | IndexedDB cannot open | Operation rejects before damaging prior state or records |
+| S9 | Successful new collection over old URLs | Real `main.js` flow opens the selected chat; old records are not counted as new captures |
+| S10 | New capture of A fails and B succeeds | Real `main.js` flow does not export stale old A content |
+| S11 | Failed start, then resume prior queue and export | ZIP contains all prior archive content; queue state is consistent and recoverable |
+
+S1 must explicitly exercise all three prior queue states. S9 and S10 must verify record identity and query-string variants, not merely compare text. S11 must inspect actual ZIP contents and queue state; a missing record must not result in a purportedly successful complete export.
+
+### Scope boundaries and limits
+
+- No production-code changes are authorized in this test stage.
+- No documentation changes beyond this handoff update are implied by the test implementation approval.
+- No commits are authorized. Keep the new regression tests and dependency changes uncommitted pending a separately approved production fix.
+- Do not begin Stage 2 or expand into concurrent `begin()` calls, multiple tabs, or the adjacent shared-queue/per-site-record architecture.
+- A fake IndexedDB is not real Chrome IndexedDB. A simulated reload is not proof of real process-crash recovery. Scanner and UI behavior are stubbed where the test does not explicitly exercise the real `main.js` flow.
+- Raw-record assertions depend on the current database schema and must be updated if that schema changes.
+- After implementation, report exact changed files, dependency/lockfile diff, expected regression failures versus unexpected harness failures, any unimplemented scenario and why, confirmation that production code/docs were untouched, and confirmation that no commit was created.
+
+### Next gate
+
+Implement only the approved harness, regression tests, and exact dev dependency. Run the focused test file on Node 20.20.2, then run independent checks that do not require the expected-red regression suite to pass. Do not change production code to make the tests green. Stop after the test implementation report and wait for separate approval before designing or implementing the production fix.
+
+The eventual production fix must preserve the prior committed archive until the replacement collection is safely committed. Do not simply remove `clearRecords()` or reverse the two writes. Revisit the staged-record/generation/commit-marker direction in section 38 after the regression tests establish the required invariants.
