@@ -389,6 +389,97 @@ function handleAuthPort(port) {
   });
 }
 
+const CONTENT_SCRIPT_FILES = [
+  'shared.js',
+  'content/scanner.js',
+  'content/adapters.js',
+  'content/archive.js',
+  'content/exporter.js',
+  'content/ui.js',
+  'content/dialog.js',
+  'content/archive-ui.js',
+  'content/project.js',
+  'content/main.js'
+];
+const PENDING_IMPORT_KEY = 'dsx_pending_project_import';
+
+function supportedPlatformForUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'https:') return null;
+    if (/(^|\.)chatgpt\.com$|(^|\.)chat\.openai\.com$/i.test(u.hostname)) return 'ChatGPT';
+    if (/(^|\.)gemini\.google\.com$/i.test(u.hostname)) return 'Gemini';
+    return null;
+  } catch (_) { return null; }
+}
+
+function normalizeProjectShareUrl(rawUrl) {
+  let u;
+  try { u = new URL(String(rawUrl || '').trim()); }
+  catch (_) { throw new Error('Enter a valid HTTPS ChatGPT Project or share URL.'); }
+  if (u.protocol !== 'https:' || u.username || u.password) {
+    throw new Error('Project/share links must use HTTPS without embedded credentials.');
+  }
+  if (!/(^|\.)chatgpt\.com$|(^|\.)chat\.openai\.com$/i.test(u.hostname)) {
+    throw new Error('Only chatgpt.com or chat.openai.com Project and share links are supported.');
+  }
+  if (!/^\/(g\/g-p-[^/]+|projects?(?:\/|$)|share\/|c\/)/i.test(u.pathname)) {
+    throw new Error('URL does not look like a ChatGPT Project (/g/g-p-...), /project, or /share/ link.');
+  }
+  return u.origin + u.pathname.replace(/\/+$/, '') + u.search;
+}
+
+async function listEligibleTabs() {
+  if (!chrome.tabs || typeof chrome.tabs.query !== 'function') return { tabs: [] };
+  const allTabs = await chrome.tabs.query({});
+  const eligible = [];
+  for (const tab of allTabs || []) {
+    const platform = supportedPlatformForUrl(tab.url || '');
+    if (!platform || typeof tab.id !== 'number') continue;
+    eligible.push({
+      id: tab.id,
+      title: tab.title || platform,
+      url: tab.url,
+      platform,
+      active: !!tab.active,
+      currentWindow: !!tab.highlighted || !!tab.active
+    });
+  }
+  return { tabs: eligible };
+}
+
+async function activateTabs(tabIds, mode) {
+  if (!Array.isArray(tabIds) || !tabIds.length) throw new Error('Select at least one tab to activate.');
+  const msgType = mode === 'hide' ? 'dsx:hide-panel' : (mode === 'toggle' ? 'dsx:toggle-panel' : 'dsx:show-panel');
+  let activatedCount = 0;
+  for (const rawId of tabIds) {
+    const tabId = Number(rawId);
+    if (!Number.isInteger(tabId)) continue;
+    try {
+      await chrome.tabs.sendMessage(tabId, { type: msgType });
+      activatedCount++;
+    } catch (_) {
+      if (mode !== 'hide' && chrome.scripting && typeof chrome.scripting.executeScript === 'function') {
+        await chrome.scripting.executeScript({ target: { tabId }, files: CONTENT_SCRIPT_FILES });
+        await chrome.tabs.sendMessage(tabId, { type: msgType });
+        activatedCount++;
+      }
+    }
+  }
+  return { ok: true, activatedCount };
+}
+
+async function openProjectLinkImport(rawUrl) {
+  const normalizedUrl = normalizeProjectShareUrl(rawUrl);
+  await chrome.storage.local.set({
+    [PENDING_IMPORT_KEY]: { url: normalizedUrl, requestedAt: new Date().toISOString() }
+  });
+  if (chrome.tabs && typeof chrome.tabs.create === 'function') {
+    await chrome.tabs.create({ url: normalizedUrl, active: true });
+  }
+  return { ok: true, normalizedUrl };
+}
+
 if (chrome.action && chrome.action.onClicked) chrome.action.onClicked.addListener((tab) => {
   if (!tab || !tab.id) return;
   chrome.tabs.sendMessage(tab.id, { type: 'dsx:toggle-panel' }).catch(() => {
@@ -408,6 +499,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'dsx:disconnect': return disconnect(msg.provider, msg.id);
       case 'dsx:open-options': chrome.runtime.openOptionsPage(); return { ok: true };
       case 'dsx:fetch': return fetchForContent(msg.url);
+      case 'dsx:list-eligible-tabs': return listEligibleTabs();
+      case 'dsx:activate-tabs': return activateTabs(msg.tabIds, msg.mode || 'show');
+      case 'dsx:open-project-link': return openProjectLinkImport(msg.url);
       default: return { error: 'Unknown message' };
     }
   })().then(sendResponse, (e) => sendResponse({ error: e && e.message ? e.message : String(e) }));
@@ -415,5 +509,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { exportToDrive, exportToGithub, getAccounts, saveAccounts, listAccounts, googleToken };
+  module.exports = {
+    exportToDrive, exportToGithub, getAccounts, saveAccounts, listAccounts, googleToken,
+    supportedPlatformForUrl, normalizeProjectShareUrl, listEligibleTabs, activateTabs, openProjectLinkImport
+  };
 }

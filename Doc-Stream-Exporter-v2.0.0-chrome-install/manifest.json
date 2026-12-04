@@ -5,7 +5,9 @@
   "description": "Capture a ChatGPT or Gemini conversation (and its attached files) and export it as one document or a ZIP, locally, to Google Drive/Docs, or to GitHub.",
   "permissions": [
     "storage",
-    "identity"
+    "identity",
+    "tabs",
+    "scripting"
   ],
   "host_permissions": [
     "https://chatgpt.com/*",
@@ -52,6 +54,7 @@
     }
   ],
   "action": {
-    "default_title": "Open Doc Stream Exporter"
+    "default_title": "Open Doc Stream Exporter",
+    "default_popup": "popup.html"
   }
 }

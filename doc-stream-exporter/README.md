@@ -70,3 +70,19 @@ npm run pack       # dist/doc-stream-exporter.zip
 ```
 
 Layout: `shared.js` (text, ZIP, document assembly; used by both worlds) · `background.js` (auth, Drive/Docs, GitHub) · `content/` (scanner, adapters, exporter, UI) · `options.*` (settings).
+
+## Upgrade Workflow Features (`upgrade/archive-workflow`)
+
+- **Toolbar-First Activation (`popup.html`):** Click the pinned toolbar icon to open or hide the panel on the current tab, activate across selected open ChatGPT/Gemini tabs (injecting on demand if needed), or paste a ChatGPT Project / share link.
+- **Section-First Project Collector & Share-Link Discovery:** Separates `Pinned`, `Projects` (with folder drill-down), `Recents`, and `Project Link View`, keeping your manual export order authoritative while offering an oldest-creation-date sort helper.
+- **Dual Archive Outputs (Zero Auto-Deletion):**
+  - `project-manifest.json` & `COLLECTION-REPORT.txt` — export order, completion status, and attachment counts.
+  - `chronology-index.json` — chronological index sorted by verified source creation timestamps, marking missing creation dates explicitly as `unavailable` rather than substituting capture timestamps.
+  - `archive-analysis.json` — transparent local `P1`–`P4` heuristic triage (`heuristicScore` + `uncertainty`, not semantic AI).
+  - `personal-knowledge-archive.json` — standalone *"iron in the plastic"* Personal Knowledge Archive extracted from user-authored turns across all chats (including `P3`/`P4`).
+
+### Known Limitations
+- **Browser-Accessible DOM Only:** Only conversations and files accessible to your signed-in browser session in the rendered DOM can be captured; private project items hidden by ChatGPT/Gemini cannot be fetched.
+- **Non-Link File Chips & Expiring URLs:** File chips rendered without a downloadable URL (`unfetchable-chip`) or expired signed links (`HTTP 403`) cannot be downloaded and are explicitly recorded as failed in `project-manifest.json` and `conversation.txt`.
+- **Heuristic Classification:** `P1`–`P4` rankings and Personal Knowledge candidates use transparent local keyword/artifact rules, not a remote LLM. Always review before excluding items; the extension never deletes conversations on ChatGPT or Gemini.
+

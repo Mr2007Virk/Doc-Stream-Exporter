@@ -114,6 +114,18 @@
   };
 
   /* ---------- floating panel ---------- */
+  UI.showPanel = function () {
+    if (!UI.panel) return false;
+    UI.panel.style.display = '';
+    return true;
+  };
+
+  UI.hidePanel = function () {
+    if (!UI.panel) return false;
+    UI.panel.style.display = 'none';
+    return false;
+  };
+
   UI.togglePanel = function () {
     if (!UI.panel) return false;
     const show = UI.panel.style.display === 'none';
@@ -124,6 +136,7 @@
   UI.buildPanel = function (handlers) {
     const body = h('div', { class: 'body' },
       h('button', { class: 'btn primary', text: 'Collect project conversations…', onclick: handlers.project }),
+      h('button', { class: 'btn', text: 'Import Project / share link…', onclick: handlers.projectLink }),
       h('button', { class: 'btn', text: 'Resume paused collection', disabled: true, onclick: handlers.resume }),
       h('button', { class: 'btn', text: 'Export this conversation', onclick: handlers.whole }),
       h('button', { class: 'btn', text: 'Target an area…', onclick: handlers.target }),
@@ -133,7 +146,8 @@
       h('div', { class: 'hint', text: 'Reads visible conversation content, scrolls through it, and collects accessible files.' })
     );
     const min = h('button', { title: 'Minimise', text: '–' });
-    const header = h('header', {}, h('span', { text: 'Doc Stream Exporter' }), min);
+    const hideBtn = h('button', { title: 'Hide on this tab', text: '×', onclick: () => UI.hidePanel() });
+    const header = h('header', {}, h('span', { text: 'Doc Stream Exporter' }), h('span', {}, min, ' ', hideBtn));
     const panel = h('div', { class: 'panel' }, header, body);
     min.addEventListener('click', () => { panel.classList.toggle('min'); });
     // drag
@@ -155,7 +169,7 @@
     panel.style.display = 'none'; // Opened on demand from the Chrome toolbar action.
     UI.root.append(panel);
     UI.panel = panel;
-    UI.resumeButton = body.querySelectorAll('button')[1];
+    UI.resumeButton = body.querySelectorAll('button')[2];
   };
 
   UI.setResumeEnabled = function (enabled) {
@@ -164,11 +178,33 @@
 
 
   /* ---------- project conversation selection and manual order ---------- */
-  UI.projectPicker = function (sections, onStart, onOpenFolder) {
+  UI.projectLinkDialog = function (onSubmit, onInspectCurrent) {
+    const close = () => overlay.remove();
+    const input = h('input', { type: 'text', value: location.href, placeholder: 'https://chatgpt.com/g/g-p-.../project or /share/...' });
+    const overlay = h('div', { class: 'overlay' }, h('div', { class: 'card narrow' },
+      h('header', {}, h('h2', { text: 'Import ChatGPT Project / Share Link' }), h('button', { class: 'x', text: '×', onclick: close })),
+      h('div', { class: 'scroll' },
+        h('p', { class: 'hint', text: 'Paste a ChatGPT Project link or share URL. Only conversations and files accessible to your signed-in browser session will be listed; inaccessible items are reported explicitly.' }),
+        h('div', { class: 'field' }, h('span', { text: 'Project or Share URL' }), input)
+      ),
+      h('footer', {},
+        onInspectCurrent ? h('button', { class: 'btn', text: 'Inspect current page', onclick: () => { close(); onInspectCurrent(); } }) : null,
+        h('button', { class: 'btn', text: 'Cancel', onclick: close }),
+        h('button', { class: 'btn primary', text: 'Open & discover', onclick: () => {
+          const val = (input.value || '').trim();
+          if (!val) { UI.toast('Enter a Project or share URL.', 3500); return; }
+          close();
+          onSubmit(val);
+        } }))));
+    UI.root.append(overlay);
+  };
+
+  UI.projectPicker = function (sections, onStart, onOpenFolder, accessReport) {
     const close = () => overlay.remove();
     const selected = new Map();
     const ordered = [];
     let activeSection = null;
+    let activeFolderFilter = null;
     const body = h('div', { class: 'scroll' });
     const footerCount = h('span', { class: 'sum', text: '0 conversations selected' });
     const format = h('select', { 'aria-label': 'Project archive format' },
@@ -176,73 +212,161 @@
       h('option', { value: 'combined', text: 'One combined document' }));
     const sectionList = h('div', { class: 'list' });
     const conversationList = h('div', { class: 'list', style: 'max-height:34vh' });
+    const orderList = h('div', { class: 'list', style: 'max-height:22vh' });
+
     const count = () => { footerCount.textContent = ordered.length + ' conversations selected'; };
-    let renderOrder = () => {};
+
+    const renderOrder = () => {
+      orderList.replaceChildren();
+      ordered.forEach((url, index) => {
+        const item = selected.get(url);
+        if (!item) return;
+        orderList.append(h('div', { class: 'item' },
+          h('span', { class: 't', text: (index + 1) + '. ' + item.title }),
+          h('button', { class: 'btn small', text: '↑', disabled: index === 0, onclick: () => {
+            [ordered[index - 1], ordered[index]] = [ordered[index], ordered[index - 1]];
+            renderOrder();
+          } }),
+          h('button', { class: 'btn small', text: '↓', disabled: index === ordered.length - 1, onclick: () => {
+            [ordered[index + 1], ordered[index]] = [ordered[index + 1], ordered[index]];
+            renderOrder();
+          } })));
+      });
+      count();
+    };
+
     const addConversation = (item, checked) => {
       if (checked && !selected.has(item.url)) { selected.set(item.url, Object.assign({}, item)); ordered.push(item.url); }
       if (!checked && selected.has(item.url)) { selected.delete(item.url); ordered.splice(ordered.indexOf(item.url), 1); }
       count();
       renderOrder();
     };
-    const renderConversationList = (section) => {
+
+    const renderConversationList = (section, folderFilter) => {
       activeSection = section;
+      activeFolderFilter = folderFilter || null;
       conversationList.replaceChildren();
-      const items = section.conversations || [];
+      const allItems = section.conversations || [];
       const folders = section.folders || [];
+      const items = activeFolderFilter
+        ? allItems.filter((c) =>
+            (activeFolderFilter.projectSlug && c.projectSlug === activeFolderFilter.projectSlug) ||
+            (c.projectTitle && c.projectTitle.toLowerCase() === activeFolderFilter.title.toLowerCase()))
+        : allItems;
+
       if (folders.length) {
-        conversationList.append(h('div', { class: 'hint', text: 'Project folders — open one to load its conversations:' }));
-        folders.forEach((folder) => conversationList.append(h('div', { class: 'item' },
-          h('span', { class: 't', text: '📁 ' + folder.title }),
-          h('button', { class: 'btn small', text: 'Open folder', onclick: async () => {
-            if (!onOpenFolder) { UI.toast('Folder navigation is not available.', 3000); return; }
-            try { close(); const refreshed = await onOpenFolder(folder); UI.projectPicker(refreshed, onStart, onOpenFolder); }
-            catch (e) { UI.toast('Could not open project folder: ' + e.message, 6000); }
-          } }))));
+        const folderHeader = activeFolderFilter
+          ? h('div', { class: 'bar' },
+              h('span', { class: 'hint', text: 'Showing project: ' + activeFolderFilter.title }),
+              h('button', { class: 'btn small', text: 'Show all projects', onclick: () => renderConversationList(section, null) }))
+          : h('div', { class: 'hint', text: 'Projects — filter visible chats or click Open folder to load its full project page:' });
+        conversationList.append(folderHeader);
+
+        folders.forEach((folder) => {
+          const matchingCount = allItems.filter((c) =>
+            (folder.projectSlug && c.projectSlug === folder.projectSlug) ||
+            (c.projectTitle && c.projectTitle.toLowerCase() === folder.title.toLowerCase())).length;
+          const countHint = matchingCount ? ' (' + matchingCount + ' visible)' : '';
+          conversationList.append(h('div', { class: 'item' },
+            h('span', {
+              class: 't',
+              style: 'cursor:pointer;',
+              text: '📁 ' + folder.title + countHint,
+              onclick: () => renderConversationList(section, folder)
+            }),
+            matchingCount ? h('button', {
+              class: 'btn small',
+              text: 'Filter (' + matchingCount + ')',
+              onclick: () => renderConversationList(section, folder)
+            }) : null,
+            h('button', { class: 'btn small', text: 'Open folder', onclick: async () => {
+              if (!onOpenFolder) { UI.toast('Folder navigation is not available.', 3000); return; }
+              try {
+                close();
+                const refreshed = await onOpenFolder(folder);
+                if (Array.isArray(refreshed) && refreshed.length) {
+                  UI.projectPicker(refreshed, onStart, onOpenFolder, accessReport);
+                }
+              } catch (e) { UI.toast('Could not open project folder: ' + e.message, 6000); }
+            } })));
+        });
       }
-      if (!items.length && !folders.length) conversationList.append(h('div', { class: 'empty', text: 'No conversation links or recognised folder controls detected in this section.' }));
+
+      if (!items.length && !folders.length) {
+        conversationList.append(h('div', { class: 'empty', text: 'No conversation links detected in this section.' }));
+      } else if (activeFolderFilter && !items.length) {
+        conversationList.append(h('div', { class: 'empty', text: 'No sidebar chats currently expanded for "' + activeFolderFilter.title + '". Click "Open folder" to open the Project page and load all its conversations.' }));
+      }
+
       items.forEach((item) => {
         const check = h('input', { type: 'checkbox', checked: selected.has(item.url) });
         check.addEventListener('change', () => addConversation(item, check.checked));
-        conversationList.append(h('div', { class: 'item' }, h('label', { class: 't' }, check, ' ', item.title), h('span', { class: 'm', text: selected.has(item.url) ? 'Selected' : '' })));
+        const projBadge = (!activeFolderFilter && item.projectTitle) ? ('[' + item.projectTitle + '] ') : '';
+        const dateBadge = item.createdAt ? ('Created: ' + String(item.createdAt).slice(0, 10)) : (selected.has(item.url) ? 'Selected' : '');
+        conversationList.append(h('div', { class: 'item' },
+          h('label', { class: 't' }, check, ' ', projBadge + item.title),
+          h('span', { class: 'm', text: dateBadge })));
       });
-      const selectAll = h('button', { class: 'btn small', text: 'Select all in this section', onclick: () => { items.forEach((item) => addConversation(item, true)); renderConversationList(section); } });
-      const clear = h('button', { class: 'btn small', text: 'Clear section', onclick: () => { items.forEach((item) => addConversation(item, false)); renderConversationList(section); } });
+
+      const selectAll = h('button', { class: 'btn small', text: 'Select all shown (' + items.length + ')', onclick: () => {
+        items.forEach((item) => addConversation(item, true));
+        renderConversationList(section, activeFolderFilter);
+      } });
+      const clear = h('button', { class: 'btn small', text: 'Clear shown', onclick: () => {
+        items.forEach((item) => addConversation(item, false));
+        renderConversationList(section, activeFolderFilter);
+      } });
       body.querySelector('.section-actions')?.replaceChildren(selectAll, clear);
+      renderOrder();
     };
+
     sections.forEach((section) => {
-      const button = h('button', { class: 'btn', text: section.label + ' (' + ((section.conversations || []).length) + ' conversations' + ((section.folders || []).length ? ', ' + section.folders.length + ' folders' : '') + ')' , onclick: () => renderConversationList(section) });
+      const button = h('button', {
+        class: 'btn',
+        text: section.label + ' (' + ((section.conversations || []).length) + ' conversations' +
+          ((section.folders || []).length ? ', ' + section.folders.length + ' projects' : '') + ')',
+        onclick: () => renderConversationList(section, null)
+      });
       sectionList.append(button);
     });
-    const orderList = h('div', { class: 'list', style: 'max-height:22vh' });
-    renderOrder = () => {
-      orderList.replaceChildren();
-      ordered.forEach((url, index) => {
-        const item = selected.get(url);
-        orderList.append(h('div', { class: 'item' }, h('span', { class: 't', text: (index + 1) + '. ' + item.title }),
-          h('button', { class: 'btn small', text: '↑', disabled: index === 0, onclick: () => { [ordered[index - 1], ordered[index]] = [ordered[index], ordered[index - 1]]; renderOrder(); } }),
-          h('button', { class: 'btn small', text: '↓', disabled: index === ordered.length - 1, onclick: () => { [ordered[index + 1], ordered[index]] = [ordered[index], ordered[index + 1]]; renderOrder(); } })));
-      });
-      count();
-    };
-    const originalAdd = addConversation;
-    // Keep the order preview in sync after every checkbox change.
+
+    const sortCreatedBtn = h('button', { class: 'btn small', text: 'Order selected by earliest created date', onclick: () => {
+      if (ordered.length < 2) return;
+      const sorted = DSX.project.order(ordered.map((u) => selected.get(u)), 'created_asc');
+      ordered.splice(0, ordered.length, ...sorted.map((x) => x.url));
+      renderOrder();
+      UI.toast('Ordered items with known creation dates oldest-first (items without creation dates kept at end).');
+    }});
+
+    const reportBanner = accessReport && Array.isArray(accessReport.warnings)
+      ? h('div', { class: 'warn', text: 'Access Discovery: ' + accessReport.accessibleProjectPageConversationCount + ' project-page chat(s), ' + accessReport.accessibleSidebarConversationCount + ' sidebar chat(s), ' + accessReport.visibleProjectFileCount + ' downloadable file(s). ' + accessReport.warnings[0] })
+      : null;
+
     const startButton = h('button', { class: 'btn primary', text: 'Start collection', onclick: () => {
       const conversations = ordered.map((url, index) => Object.assign({}, selected.get(url), { exportOrder: index + 1 }));
       if (!conversations.length) { UI.toast('Select at least one conversation.', 3000); return; }
-      close(); onStart({ conversations, format: format.value || 'structured' });
+      close();
+      onStart({ conversations, format: format.value || 'structured' });
     }});
+
     const overlay = h('div', { class: 'overlay' }, h('div', { class: 'card' },
-      h('header', {}, h('h2', { text: 'Choose sidebar section' }), h('button', { class: 'x', text: '×', onclick: close })),
-      body));
-    body.append(h('p', { class: 'hint', text: 'Choose a sidebar section first. Then select conversations from that section. The extension will only collect after you press Start collection.' }),
-      sectionList, h('div', { class: 'section-actions bar' }), h('h3', { text: 'Conversations in selected section' }), conversationList,
-      h('h3', { text: 'Your export order' }), orderList, format);
-    body.append(startButton);
+      h('header', {}, h('h2', { text: 'Choose sidebar section / project' }), h('button', { class: 'x', text: '×', onclick: close })),
+      body,
+      h('footer', {}, footerCount, h('button', { class: 'btn', text: 'Cancel', onclick: close }), startButton)));
+
+    body.append(
+      h('p', { class: 'hint', text: 'Pick a section (or filter by Project folder), tick conversations, and arrange your exact export order.' }),
+      reportBanner,
+      sectionList,
+      h('div', { class: 'section-actions bar' }),
+      h('h3', { text: 'Conversations in selected section' }),
+      conversationList,
+      h('div', { class: 'bar' }, h('h3', { text: 'Your export order', style: 'margin:0' }), h('span', { class: 'grow' }), sortCreatedBtn),
+      orderList,
+      format
+    );
     UI.root.append(overlay);
-    // Update the order preview when selections change.
-    const oldRender = renderConversationList;
-    renderConversationList = function(section) { oldRender(section); renderOrder(); };
-    if (sections.length) renderConversationList(sections[0]);
+    if (sections.length) renderConversationList(sections[0], null);
   };
 
   /* ---------- completed project collection ---------- */

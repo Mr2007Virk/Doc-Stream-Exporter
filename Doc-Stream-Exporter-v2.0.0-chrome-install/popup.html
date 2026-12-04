@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Doc Stream Exporter</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; width: 356px; background: #161a22; color: #e8ecf2; font-size: 13px; padding: 12px; }
+    h1 { margin: 0 0 4px; font-size: 15px; font-weight: 650; }
+    h2 { margin: 12px 0 6px; font-size: 12px; font-weight: 650; color: #9aa4b5; text-transform: uppercase; letter-spacing: .4px; }
+    .sub { color: #9aa4b5; font-size: 12px; margin-bottom: 10px; line-height: 1.35; }
+    .card { background: #1e2430; border: 1px solid #313a4b; border-radius: 8px; padding: 9px 10px; margin-bottom: 8px; }
+    .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .btn { background: #262e3d; color: #e8ecf2; border: 1px solid #384357; border-radius: 6px; padding: 6px 9px; font-size: 12px; cursor: pointer; }
+    .btn:hover:not(:disabled) { border-color: #5aa9ff; }
+    .btn.primary { background: #2f6fd6; border-color: #2f6fd6; color: #fff; font-weight: 600; }
+    .btn.primary:hover:not(:disabled) { background: #3b7ce6; }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .tabs { max-height: 135px; overflow: auto; display: grid; gap: 4px; margin: 6px 0; }
+    label.tab { display: flex; gap: 7px; align-items: center; padding: 5px 6px; background: #161a22; border: 1px solid #2a3242; border-radius: 6px; cursor: pointer; }
+    label.tab span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+    label.tab small { color: #8b96a9; font-size: 11px; }
+    input[type="text"] { width: 100%; background: #12151b; color: #e8ecf2; border: 1px solid #343c4a; border-radius: 6px; padding: 6px 8px; font-size: 12px; margin-bottom: 6px; }
+    .status { min-height: 16px; font-size: 12px; color: #7fd6a2; margin-top: 6px; line-height: 1.35; }
+    .status.err { color: #ff8e8e; }
+  </style>
+</head>
+<body>
+  <h1>Doc Stream Exporter</h1>
+  <div class="sub">Choose where to activate the exporter or open a ChatGPT Project / share link.</div>
+
+  <div class="card">
+    <div id="current-info" class="sub" style="margin-bottom:7px;">Checking active tab…</div>
+    <div class="row">
+      <button id="btn-open-current" class="btn primary" disabled>Open in current tab</button>
+      <button id="btn-hide-current" class="btn" disabled>Hide on current tab</button>
+    </div>
+  </div>
+
+  <h2>Eligible Open Tabs (ChatGPT &amp; Gemini)</h2>
+  <div class="card">
+    <div id="tab-list" class="tabs"></div>
+    <div class="row">
+      <button id="btn-select-all" class="btn">Select all</button>
+      <button id="btn-activate-selected" class="btn primary">Activate in selected tabs</button>
+    </div>
+  </div>
+
+  <h2>ChatGPT Project / Share Link Import</h2>
+  <div class="card">
+    <input id="project-url" type="text" placeholder="https://chatgpt.com/g/g-p-.../project or /share/...">
+    <div class="row">
+      <button id="btn-import-link" class="btn primary">Open &amp; inspect accessible items</button>
+      <button id="btn-settings" class="btn" style="margin-left:auto;">Settings</button>
+    </div>
+  </div>
+
+  <div id="status" class="status"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

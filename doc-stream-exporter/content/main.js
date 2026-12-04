@@ -16,12 +16,39 @@
     });
   }
 
-  async function scanElement(root) {
-    const prog = DSX.ui.progress('Reading the page…');
+  async function captureFullConversation(root, progress) {
+    const adapter = DSX.getAdapter && DSX.getAdapter();
+    if (adapter && typeof adapter.fetchConversation === 'function' && adapter.getConversationId && adapter.getConversationId()) {
+      try {
+        if (progress) progress({ segments: 0, attachments: 0 });
+        const apiRes = await adapter.fetchConversation();
+        if (apiRes && Array.isArray(apiRes.segments) && apiRes.segments.length) {
+          if (DSX.discoverDomAttachments && root) {
+            const seenNames = new Set(apiRes.attachments.map((a) => (a.name || '').toLowerCase()));
+            DSX.discoverDomAttachments(root).forEach((domAtt) => {
+              if (domAtt.source !== 'unfetchable-chip' && !seenNames.has((domAtt.name || '').toLowerCase())) {
+                apiRes.attachments.push(domAtt);
+              }
+            });
+            apiRes.capture.attachmentCount = apiRes.attachments.length;
+          }
+          if (progress) progress({ segments: apiRes.segments.length, attachments: apiRes.attachments.length });
+          return apiRes;
+        }
+      } catch (_) {
+        // Automatic zero-cost fallback to rendered DOM deepScan
+      }
+    }
+    return scanPage(root, progress);
+  }
+
+  async function scanElement(root, preferSessionTree) {
+    const prog = DSX.ui.progress('Reading conversation…');
     try {
-      const res = await scanPage(root, (p) => prog.update(null, p.segments + ' sections, ' + p.attachments + ' files found…'));
+      const runner = preferSessionTree ? captureFullConversation : scanPage;
+      const res = await runner(root, (p) => prog.update(null, p.segments + ' sections, ' + p.attachments + ' files found…'));
       prog.close();
-      DSX.ui.openExport({ segments: res.segments, attachments: res.attachments, capture: res.capture, title: pageTitle(), sourceUrl: location.href });
+      DSX.ui.openExport({ segments: res.segments, attachments: res.attachments, capture: res.capture, title: res.title || pageTitle(), sourceUrl: location.href });
     } catch (e) {
       prog.close();
       DSX.ui.toast('Scan failed: ' + e.message, 6000);
@@ -31,7 +58,7 @@
   async function buildArchiveReview() {
     const prog = DSX.ui.progress('Building archive review…');
     try {
-      const scan = await scanPage(document.querySelector('main') || document.body);
+      const scan = await captureFullConversation(document.querySelector('main') || document.body);
       const result = DSX.archive.analyze(scan.segments, {
         title: pageTitle(), sourceUrl: location.href, capture: scan.capture,
         attachmentCount: scan.attachments.length, attachments: scan.attachments
@@ -62,7 +89,7 @@
 
   async function exportProject(state) {
     const completed = state.conversations.filter((c) => c.status === 'complete');
-    const records = await DSX.project.getRecords(completed.map((c) => c.url));
+    const records = await DSX.project.getRecords(completed.map((c) => c.url), state.collectionId);
     const recordsByUrl = new Map(records.map((record) => [record.url, record]));
     const missing = completed.filter((conversation) => !recordsByUrl.has(conversation.url));
     if (missing.length) {
@@ -79,6 +106,8 @@
       captureCompleteness: {
         completedConversationCount: completed.length,
         failedConversationCount: state.conversations.filter((c) => c.status === 'failed').length,
+        downloadedAttachmentCount: records.reduce((n, r) => n + (r.attachments || []).filter((a) => a.status === 'downloaded').length, 0),
+        failedAttachmentCount: records.reduce((n, r) => n + (r.attachments || []).filter((a) => a.status === 'failed').length, 0),
         recordsVerified: true
       }
     };
@@ -103,11 +132,35 @@
       classificationMethod: 'keyword_heuristics_not_semantic_ai',
       conversations: archiveAnalyses
     }, null, 2) });
+    if (DSX.project && typeof DSX.project.buildChronologyIndex === 'function') {
+      entries.push({
+        name: 'chronology-index.json',
+        data: JSON.stringify(DSX.project.buildChronologyIndex(state.conversations, recordsByUrl), null, 2)
+      });
+    }
+    entries.push({
+      name: 'personal-knowledge-archive.json',
+      data: JSON.stringify({
+        schemaVersion: 1,
+        description: 'Distinct Personal Knowledge Archive ("iron in the plastic") extracted across all captured conversations, including P3/P4 low-priority project chats.',
+        automaticDeletion: false,
+        items: archiveAnalyses.flatMap((entry) =>
+          ((entry.analysis && entry.analysis.personalKnowledgeArchive && entry.analysis.personalKnowledgeArchive.items) || []).map((k) =>
+            Object.assign({ conversationExportOrder: entry.exportOrder }, k)
+          )
+        )
+      }, null, 2)
+    });
     for (const record of records) {
       const prefix = String(record.exportOrder).padStart(3, '0');
       const safe = DSX.sanitizeFilename(record.title, 'conversation');
       const folder = 'conversations/' + prefix + '-' + safe;
-      const text = DSX.buildBody({ title: record.title, sourceUrl: record.url, segments: record.segments || [] });
+      const baseText = DSX.buildBody({ title: record.title, sourceUrl: record.url, segments: record.segments || [] });
+      const appendix = DSX.buildAppendix(record.attachments || [], {
+        embed: false,
+        linkFor: (a) => (a.status === 'downloaded' && a.filePath ? a.filePath : '')
+      });
+      const text = baseText + appendix;
       combined.push(text);
       entries.push({ name: folder + '/conversation.txt', data: text });
       entries.push({ name: folder + '/conversation.json', data: JSON.stringify({
@@ -140,7 +193,7 @@
     try {
       const url = new URL(item.url);
       return url.protocol === 'https:' && url.origin === location.origin &&
-        (/chatgpt\.com$|chat\.openai\.com$/.test(url.hostname) ? /^\/c\/[^/]+\/?$/.test(url.pathname) :
+        (/chatgpt\.com$|chat\.openai\.com$/.test(url.hostname) ? /^(?:\/g\/g-p-[^/]+)?\/c\/[^/]+\/?$/i.test(url.pathname) :
           /gemini\.google\.com$/.test(url.hostname) && /^\/app\/[^/]+(?:\/.*)?$/.test(url.pathname));
     } catch (_) { return false; }
   }
@@ -201,7 +254,7 @@
       // but chrome.storage.local had not yet advanced the queue index.
       let previouslySaved;
       try {
-        previouslySaved = await DSX.project.getRecords([current.url]);
+        previouslySaved = await DSX.project.getRecords([current.url], state.collectionId);
       } catch (error) {
         const recoveryError = new Error('Could not verify saved archive state; the queue was paused to avoid skipping or duplicating a conversation. ' + (error.message || String(error)));
         recoveryError.stopQueue = true;
@@ -224,7 +277,7 @@
       const progress = activeProgress;
       progress.update(null, 'Conversation ' + current.exportOrder + ' of ' + state.conversations.length + ': ' + current.title);
       const root = await waitForConversationReady(20000);
-      const scan = await scanPage(root, (p) => progress.update(null, current.title + ' — ' + p.segments + ' sections, ' + p.attachments + ' files'));
+      const scan = await captureFullConversation(root, (p) => progress.update(null, current.title + ' — ' + p.segments + ' sections, ' + p.attachments + ' files'));
       if (!scan.capture || scan.capture.complete !== true) {
         const reason = 'Collection paused at "' + current.title + '" because the scanner could not confirm that the entire conversation was reached. ' +
           ((scan.capture && scan.capture.warnings) || []).join(' ');
@@ -253,9 +306,10 @@
         attachments.push(attachment);
         progress.update(null, current.title + ' — file ' + (i + 1) + ' of ' + scan.attachments.length);
       }
+      if (scan.createdAt && !current.createdAt) current.createdAt = scan.createdAt;
       await DSX.project.completeCurrent(state, {
-        capturedAt: new Date().toISOString(), segments: scan.segments,
-        attachments, capture: scan.capture
+        capturedAt: new Date().toISOString(), createdAt: scan.createdAt || current.createdAt || null,
+        segments: scan.segments, attachments, capture: scan.capture
       });
       progress.close();
       projectRunning = false;
@@ -281,7 +335,7 @@
           // this conversation failed and advance past a valid saved record.
           let saved = [];
           if (pending) {
-            try { saved = await DSX.project.getRecords([pending.url]); }
+            try { saved = await DSX.project.getRecords([pending.url], latest.collectionId); }
             catch (recoveryError) {
               await pauseAfterRecoveryFailure(latest, 'Saved archive state could not be verified. Nothing was skipped. ' + (recoveryError.message || String(recoveryError)));
               return;
@@ -323,7 +377,7 @@
   }
 
   function exportWholeThread() {
-    scanElement(document.querySelector('main') || document.body);
+    scanElement(document.querySelector('main') || document.body, true);
   }
 
   DSX.ui.mount();
@@ -334,6 +388,32 @@
       const groups = await DSX.project.discoverSections();
       if (!groups.length) { DSX.ui.toast('No conversation links found in the sidebar. Open or expand a sidebar section and retry.', 6500); return; }
       DSX.ui.projectPicker(groups, startProjectCollection, (folder) => DSX.project.openFolder(folder));
+    },
+    projectLink: () => {
+      const inspectCurrentProject = async () => {
+        try {
+          const discovered = await DSX.project.discoverProjectPage({ waitMs: 10000 });
+          if (!discovered.sections.length) {
+            DSX.ui.toast((discovered.accessReport.warnings && discovered.accessReport.warnings[0]) || 'No accessible conversations found on this Project view.', 7500);
+            return;
+          }
+          DSX.ui.projectPicker(discovered.sections, startProjectCollection, (folder) => DSX.project.openFolder(folder), discovered.accessReport);
+        } catch (err) { DSX.ui.toast('Project inspection failed: ' + err.message, 7000); }
+      };
+      DSX.ui.projectLinkDialog(async (rawUrl) => {
+        try {
+          const targetUrl = DSX.project.parseProjectLink(rawUrl);
+          const hereClean = location.origin + location.pathname.replace(/\/+$/, '') + location.search;
+          if (hereClean === targetUrl) {
+            await inspectCurrentProject();
+            return;
+          }
+          if (g.chrome && chrome.storage && chrome.storage.local) {
+            await chrome.storage.local.set({ dsx_pending_project_import: { url: targetUrl, requestedAt: new Date().toISOString() } });
+          }
+          location.assign(targetUrl);
+        } catch (err) { DSX.ui.toast(err.message, 6500); }
+      }, inspectCurrentProject);
     },
     resume: async () => {
       try {
@@ -350,13 +430,35 @@
   });
 
   if (g.chrome && chrome.runtime && chrome.runtime.onMessage && chrome.runtime.onMessage.addListener) chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (msg && msg.type === 'dsx:toggle-panel') {
-      const visible = DSX.ui.togglePanel();
-      sendResponse({ ok: true, visible });
+    if (!msg) return;
+    if (msg.type === 'dsx:toggle-panel') {
+      sendResponse({ ok: true, visible: DSX.ui.togglePanel() });
+    } else if (msg.type === 'dsx:show-panel') {
+      sendResponse({ ok: true, visible: DSX.ui.showPanel() });
+    } else if (msg.type === 'dsx:hide-panel') {
+      sendResponse({ ok: true, visible: DSX.ui.hidePanel() });
     }
   });
 
+  async function checkPendingProjectImport() {
+    if (!g.chrome || !chrome.storage || !chrome.storage.local || !DSX.project || typeof DSX.project.discoverProjectPage !== 'function') return;
+    const stored = await chrome.storage.local.get('dsx_pending_project_import');
+    const pending = stored && stored.dsx_pending_project_import;
+    if (!pending || !pending.url) return;
+    const hereClean = location.origin + location.pathname.replace(/\/+$/, '') + (location.search || '');
+    if (hereClean !== pending.url && !location.href.startsWith(pending.url)) return;
+    await chrome.storage.local.remove('dsx_pending_project_import');
+    if (DSX.ui && DSX.ui.showPanel) DSX.ui.showPanel();
+    const discovered = await DSX.project.discoverProjectPage({ waitMs: 10000 });
+    if (!discovered.sections.length) {
+      DSX.ui.toast((discovered.accessReport.warnings && discovered.accessReport.warnings[0]) || 'No accessible project conversations found.', 8000);
+      return;
+    }
+    DSX.ui.projectPicker(discovered.sections, startProjectCollection, (folder) => DSX.project.openFolder(folder), discovered.accessReport);
+  }
+
   if (DSX.project && typeof DSX.project.getState === 'function') {
+    checkPendingProjectImport().catch(() => {});
     DSX.project.getState().then((state) => DSX.ui.setResumeEnabled(!!state && state.status === 'paused'))
       .catch((error) => DSX.ui.toast('Could not read collection state: ' + error.message, 7000));
     continueProjectCollection().catch((error) => DSX.ui.toast('Could not resume project collection: ' + error.message, 8000));
