@@ -53,6 +53,22 @@
         }))
       );
       projectListHost.append(filterBar);
+      const bulkBar = h('div', { class: 'bar' },
+        h('button', { class: 'btn small', text: 'Exclude all P3–P4', onclick: () => {
+          result.projectArchive.items.forEach((it) => {
+            if (it.priority === 'P3' || it.priority === 'P4') dispositions.set('p:' + it.sectionRef, 'exclude');
+          });
+          renderProjectItems();
+          updateStatus();
+          UI.toast('P3–P4 sections excluded from Project export. Personal Knowledge remains preserved.');
+        }}),
+        h('button', { class: 'btn small', text: 'Include all', onclick: () => {
+          result.projectArchive.items.forEach((it) => dispositions.set('p:' + it.sectionRef, 'include'));
+          renderProjectItems();
+          updateStatus();
+        }})
+      );
+      projectListHost.append(bulkBar);
 
       const filtered = result.projectArchive.items.filter((item) => {
         if (priorityFilter === 'P1-P2') return item.priority === 'P1' || item.priority === 'P2';

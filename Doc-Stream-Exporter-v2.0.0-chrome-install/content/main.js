@@ -96,27 +96,6 @@
       throw new Error('Archive export stopped because ' + missing.length + ' conversation record(s) marked complete are missing from IndexedDB: ' + missing.map((item) => item.title).join(', ') + '. The collection was not silently exported as incomplete.');
     }
     records.sort((a, b) => a.exportOrder - b.exportOrder);
-    const entries = [];
-    const manifest = {
-      schemaVersion: 1, title: 'ChatGPT / Gemini project archive',
-      createdAt: state.startedAt, completedAt: state.completedAt,
-      exportOrder: state.conversations.map((c) => ({ order: c.exportOrder, title: c.title, url: c.url, status: c.status, error: c.error || null })),
-      failedConversations: state.conversations.filter((c) => c.status === 'failed').map((c) => ({ url: c.url, title: c.title, error: c.error || null })),
-      captureMethod: records.some((r) => r.capture && r.capture.method === 'session_conversation_tree')
-        ? (records.every((r) => r.capture && r.capture.method === 'session_conversation_tree')
-          ? 'Zero-cost browser-session conversation tree (active chain + alternate branches); only content and files accessible to the signed-in session were captured.'
-          : 'Hybrid zero-cost browser-session conversation tree + rendered-DOM scanning; only content and files accessible in the browser were captured.')
-        : 'Rendered page scanning; only content and files accessible in the browser were captured.',
-      captureCompleteness: {
-        completedConversationCount: completed.length,
-        failedConversationCount: state.conversations.filter((c) => c.status === 'failed').length,
-        downloadedAttachmentCount: records.reduce((n, r) => n + (r.attachments || []).filter((a) => a.status === 'downloaded').length, 0),
-        failedAttachmentCount: records.reduce((n, r) => n + (r.attachments || []).filter((a) => a.status === 'failed').length, 0),
-        recordsVerified: true
-      }
-    };
-    entries.push({ name: 'project-manifest.json', data: JSON.stringify(manifest, null, 2) });
-    const combined = [];
     const archiveAnalyses = [];
     for (const record of records) {
       archiveAnalyses.push({
@@ -130,66 +109,108 @@
         })
       });
     }
-    entries.push({ name: 'archive-analysis.json', data: JSON.stringify({
-      schemaVersion: 1,
-      description: 'Transparent local P1-P4 keyword heuristics and user-authored long-term knowledge candidates. Review before relying on or deleting anything.',
-      classificationMethod: 'keyword_heuristics_not_semantic_ai',
-      conversations: archiveAnalyses
-    }, null, 2) });
-    if (DSX.project && typeof DSX.project.buildChronologyIndex === 'function') {
-      entries.push({
-        name: 'chronology-index.json',
-        data: JSON.stringify(DSX.project.buildChronologyIndex(state.conversations, recordsByUrl), null, 2)
-      });
-    }
-    entries.push({
-      name: 'personal-knowledge-archive.json',
-      data: JSON.stringify({
-        schemaVersion: 1,
-        description: 'Distinct Personal Knowledge Archive ("iron in the plastic") extracted across all captured conversations, including P3/P4 low-priority project chats.',
+    const triageItems = archiveAnalyses.map((entry) => ({
+      url: entry.sourceUrl,
+      exportOrder: entry.exportOrder,
+      title: entry.title,
+      priority: (entry.analysis && entry.analysis.conversationSummary && entry.analysis.conversationSummary.overallPriority) || 'P2',
+      personalKnowledgeCount: ((entry.analysis && entry.analysis.personalKnowledgeArchive && entry.analysis.personalKnowledgeArchive.items) || []).length
+    }));
+    const buildProjectEntries = (includedUrls) => {
+      const keepSet = includedUrls instanceof Set && includedUrls.size ? includedUrls : new Set(records.map((r) => r.url));
+      const includedRecords = records.filter((r) => keepSet.has(r.url));
+      const excludedRecords = records.filter((r) => !keepSet.has(r.url));
+      const entries = [];
+      const manifest = {
+        schemaVersion: 1, title: 'ChatGPT / Gemini project archive',
+        createdAt: state.startedAt, completedAt: state.completedAt,
         automaticDeletion: false,
-        items: archiveAnalyses.flatMap((entry) =>
-          ((entry.analysis && entry.analysis.personalKnowledgeArchive && entry.analysis.personalKnowledgeArchive.items) || []).map((k) =>
-            Object.assign({ conversationExportOrder: entry.exportOrder }, k)
-          )
-        )
-      }, null, 2)
-    });
-    for (const record of records) {
-      const prefix = String(record.exportOrder).padStart(3, '0');
-      const safe = DSX.sanitizeFilename(record.title, 'conversation');
-      const folder = 'conversations/' + prefix + '-' + safe;
-      const baseText = DSX.buildBody({ title: record.title, sourceUrl: record.url, segments: record.segments || [] });
-      const appendix = DSX.buildAppendix(record.attachments || [], {
-        embed: false,
-        linkFor: (a) => (a.status === 'downloaded' && a.filePath ? a.filePath : '')
-      });
-      const text = baseText + appendix;
-      combined.push(text);
-      entries.push({ name: folder + '/conversation.txt', data: text });
-      entries.push({ name: folder + '/conversation.json', data: JSON.stringify({
-        title: record.title, sourceUrl: record.url, exportOrder: record.exportOrder,
-        capturedAt: record.capturedAt, segments: record.segments, capture: record.capture,
-        attachments: (record.attachments || []).map((a) => ({
-          name: a.name, mime: a.mime, size: a.size, status: a.status || 'not-downloaded',
-          error: a.error || null, messageId: a.messageId || null, messageIds: a.messageIds || [],
-          messageRef: a.messageRef || null, messageRefs: a.messageRefs || [], filePath: a.filePath || null
-        }))
+        exportOrder: state.conversations.map((c) => ({ order: c.exportOrder, title: c.title, url: c.url, status: c.status, includedInProjectZip: keepSet.has(c.url), error: c.error || null })),
+        excludedLowPriorityConversations: excludedRecords.map((r) => ({ exportOrder: r.exportOrder, url: r.url, title: r.title, personalKnowledgePreserved: true })),
+        failedConversations: state.conversations.filter((c) => c.status === 'failed').map((c) => ({ url: c.url, title: c.title, error: c.error || null })),
+        captureMethod: records.some((r) => r.capture && r.capture.method === 'session_conversation_tree')
+          ? (records.every((r) => r.capture && r.capture.method === 'session_conversation_tree')
+            ? 'Zero-cost browser-session conversation tree (active chain + alternate branches); only content and files accessible to the signed-in session were captured.'
+            : 'Hybrid zero-cost browser-session conversation tree + rendered-DOM scanning; only content and files accessible in the browser were captured.')
+          : 'Rendered page scanning; only content and files accessible in the browser were captured.',
+        captureCompleteness: {
+          completedConversationCount: completed.length,
+          includedConversationCount: includedRecords.length,
+          excludedByTriageCount: excludedRecords.length,
+          failedConversationCount: state.conversations.filter((c) => c.status === 'failed').length,
+          downloadedAttachmentCount: includedRecords.reduce((n, r) => n + (r.attachments || []).filter((a) => a.status === 'downloaded').length, 0),
+          failedAttachmentCount: includedRecords.reduce((n, r) => n + (r.attachments || []).filter((a) => a.status === 'failed').length, 0),
+          recordsVerified: true
+        }
+      };
+      entries.push({ name: 'project-manifest.json', data: JSON.stringify(manifest, null, 2) });
+      entries.push({ name: 'archive-analysis.json', data: JSON.stringify({
+        schemaVersion: 1,
+        description: 'Transparent local P1-P4 keyword heuristics and user-authored long-term knowledge candidates. Review before relying on or deleting anything.',
+        classificationMethod: 'keyword_heuristics_not_semantic_ai',
+        conversations: archiveAnalyses
       }, null, 2) });
-      (record.attachments || []).forEach((attachment) => {
-        if (attachment.data && attachment.filePath) entries.push({ name: folder + '/' + attachment.filePath, data: attachment.data });
+      if (DSX.project && typeof DSX.project.buildChronologyIndex === 'function') {
+        entries.push({
+          name: 'chronology-index.json',
+          data: JSON.stringify(DSX.project.buildChronologyIndex(state.conversations, recordsByUrl), null, 2)
+        });
+      }
+      entries.push({
+        name: 'personal-knowledge-archive.json',
+        data: JSON.stringify({
+          schemaVersion: 1,
+          description: 'Distinct Personal Knowledge Archive ("iron in the plastic") extracted across ALL captured conversations, including P3/P4 chats excluded from the Project ZIP.',
+          automaticDeletion: false,
+          items: archiveAnalyses.flatMap((entry) =>
+            ((entry.analysis && entry.analysis.personalKnowledgeArchive && entry.analysis.personalKnowledgeArchive.items) || []).map((k) =>
+              Object.assign({ conversationExportOrder: entry.exportOrder, excludedFromProjectZip: !keepSet.has(entry.sourceUrl) }, k)
+            )
+          )
+        }, null, 2)
       });
-    }
-    if (state.format === 'combined') entries.push({ name: 'combined-project-conversations.txt', data: combined.join('\n\n' + '='.repeat(72) + '\n\n') });
-    entries.push({ name: 'COLLECTION-REPORT.txt', data: [
-      'Project collection report', 'Completed: ' + records.length + ' of ' + state.conversations.length,
-      'Failed: ' + state.conversations.filter((c) => c.status === 'failed').length, '', ...state.conversations.map((c) => c.exportOrder + '. ' + c.title + ' — ' + c.status + (c.error ? ' — ' + c.error : ''))
-    ].join('\n') });
+      const combined = [];
+      for (const record of includedRecords) {
+        const prefix = String(record.exportOrder).padStart(3, '0');
+        const safe = DSX.sanitizeFilename(record.title, 'conversation');
+        const folder = 'conversations/' + prefix + '-' + safe;
+        const baseText = DSX.buildBody({ title: record.title, sourceUrl: record.url, segments: record.segments || [] });
+        const appendix = DSX.buildAppendix(record.attachments || [], {
+          embed: false,
+          linkFor: (a) => (a.status === 'downloaded' && a.filePath ? a.filePath : '')
+        });
+        const text = baseText + appendix;
+        combined.push(text);
+        entries.push({ name: folder + '/conversation.txt', data: text });
+        entries.push({ name: folder + '/conversation.json', data: JSON.stringify({
+          title: record.title, sourceUrl: record.url, exportOrder: record.exportOrder,
+          capturedAt: record.capturedAt, segments: record.segments, capture: record.capture,
+          attachments: (record.attachments || []).map((a) => ({
+            name: a.name, mime: a.mime, size: a.size, status: a.status || 'not-downloaded',
+            error: a.error || null, messageId: a.messageId || null, messageIds: a.messageIds || [],
+            messageRef: a.messageRef || null, messageRefs: a.messageRefs || [], filePath: a.filePath || null
+          }))
+        }, null, 2) });
+        (record.attachments || []).forEach((attachment) => {
+          if (attachment.data && attachment.filePath) entries.push({ name: folder + '/' + attachment.filePath, data: attachment.data });
+        });
+      }
+      if (state.format === 'combined') entries.push({ name: 'combined-project-conversations.txt', data: combined.join('\n\n' + '='.repeat(72) + '\n\n') });
+      entries.push({ name: 'COLLECTION-REPORT.txt', data: [
+        'Project collection report',
+        'Completed: ' + records.length + ' of ' + state.conversations.length,
+        'Included in Project ZIP: ' + includedRecords.length + ' | Excluded by triage: ' + excludedRecords.length,
+        'Failed: ' + state.conversations.filter((c) => c.status === 'failed').length, '',
+        ...state.conversations.map((c) => c.exportOrder + '. ' + c.title + ' — ' + c.status + (c.status === 'complete' && !keepSet.has(c.url) ? ' (excluded from Project ZIP; Personal Knowledge preserved)' : '') + (c.error ? ' — ' + c.error : ''))
+      ].join('\n') });
+      return entries;
+    };
     const filename = 'project-archive_' + DSX.timestamp() + '.zip';
     DSX.ui.projectResult(
       'Captured ' + records.length + ' of ' + state.conversations.length + ' conversations. ' +
-      state.errors.length + ' conversation(s) failed. The archive preserves your selected order and includes per-conversation JSON, text, capture warnings, and every attachment that could be downloaded.',
-      () => downloadProjectZip(entries, filename)
+      state.errors.length + ' conversation(s) failed. Use Priority Triage below to optionally untick P3–P4 chats before downloading; all Personal Knowledge ("iron in the plastic") stays preserved.',
+      (includedUrls) => downloadProjectZip(buildProjectEntries(includedUrls), filename),
+      triageItems
     );
   }
 

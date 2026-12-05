@@ -370,18 +370,48 @@
   };
 
   /* ---------- completed project collection ---------- */
-  UI.projectResult = function (summary, onDownload) {
-    const overlay = h('div', { class: 'overlay' });
+  UI.projectResult = function (summary, onDownload, triageItems) {
+    const items = Array.isArray(triageItems) ? triageItems : [];
+    const included = new Set(items.map((it) => it.url));
     const close = () => overlay.remove();
-    const card = h('div', { class: 'card narrow' },
-      h('header', {}, h('h2', { text: 'Project collection ready' }), h('button', { class: 'x', text: '×', onclick: close })),
-      h('div', { class: 'scroll' },
-        h('p', { class: 'hint', text: summary }),
-        h('p', { class: 'hint', text: 'Review the collection report inside the ZIP. Conversations that could not be opened or scanned are listed as failed; inaccessible attachments are listed with their errors.' })),
-      h('footer', {},
-        h('button', { class: 'btn', text: 'Close', onclick: close }),
-        h('button', { class: 'btn primary', text: 'Download project archive', onclick: () => { onDownload(); close(); } })));
-    overlay.append(card);
+    const body = h('div', { class: 'scroll' }, h('div', { class: 'hint', text: summary }));
+    const statusEl = h('div', { class: 'hint' });
+    const listHost = h('div', { class: 'sec' });
+    const dlBtn = h('button', { class: 'btn primary', text: 'Download ZIP', onclick: () => { onDownload(items.length ? new Set(included) : null); close(); } });
+    const renderTriage = () => {
+      if (!items.length) return;
+      const totalIron = items.reduce((n, it) => n + (it.personalKnowledgeCount || 0), 0);
+      const excludedCount = items.length - included.size;
+      statusEl.textContent = included.size + ' of ' + items.length + ' chat(s) in Project ZIP · ' + excludedCount + ' excluded · ' + totalIron + ' personal insights always preserved.';
+      dlBtn.disabled = included.size === 0;
+      listHost.replaceChildren(
+        h('h3', { text: 'Optional Priority Triage (P1–P4) before ZIP download' }),
+        h('div', { class: 'warn', text: 'Unticking P3–P4 chats removes them from conversations/ in the Project ZIP only. Personal Knowledge ("iron in the plastic") from ALL captured chats stays preserved in personal-knowledge-archive.json, and original remote chats are never deleted.' }),
+        h('div', { class: 'bar' },
+          h('button', { class: 'btn small', text: 'Include all chats', onclick: () => { items.forEach((it) => included.add(it.url)); renderTriage(); } }),
+          h('button', { class: 'btn small', text: 'Exclude P3–P4 low-priority', onclick: () => {
+            const core = items.filter((it) => it.priority === 'P1' || it.priority === 'P2');
+            if (core.length) {
+              included.clear();
+              core.forEach((it) => included.add(it.url));
+            } else {
+              UI.toast('All captured chats are P3–P4; untick individually if you want to drop specific chats.');
+            }
+            renderTriage();
+          }})
+        )
+      );
+      items.forEach((it) => {
+        const cb = h('input', { type: 'checkbox', checked: included.has(it.url), onchange: () => { if (cb.checked) included.add(it.url); else included.delete(it.url); renderTriage(); } });
+        const ironTag = it.personalKnowledgeCount ? (' · ★ ' + it.personalKnowledgeCount + ' personal insight(s) preserved') : '';
+        listHost.append(h('label', { class: 'item' }, cb, h('div', { class: 't', text: '#' + it.exportOrder + ' ' + it.title + ironTag }), h('div', { class: 'm', text: it.priority || 'P2' })));
+      });
+    };
+    if (items.length) { body.append(listHost); renderTriage(); }
+    const overlay = h('div', { class: 'overlay' }, h('div', { class: 'card' },
+      h('header', {}, h('h2', { text: 'Project archive ready' }), h('button', { class: 'x', text: '×', onclick: close })),
+      body,
+      h('footer', {}, statusEl, h('button', { class: 'btn', text: 'Close', onclick: close }), dlBtn)));
     UI.root.append(overlay);
   };
 
