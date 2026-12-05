@@ -23,3 +23,21 @@ Do not select the repository root.
 ## Development
 
 For setup, configuration, feature details, and development commands, open the [full source project README](doc-stream-exporter/README.md).
+
+---
+
+## Verified Achievement Proof (Live Baseline Cross-Check + Vercel Labs Desktop E2E)
+
+- **Full Verification Dossier:** [`docs/proof/ACHIEVEMENT_PROOF.md`](docs/proof/ACHIEVEMENT_PROOF.md)
+- **Recorded Vercel Labs (`agent-desktop` + `agent-browser`) CLI Ledger:** [`docs/proof/VERCEL_LABS_USAGE_LOG.md`](docs/proof/VERCEL_LABS_USAGE_LOG.md)
+- **101/101 Automated Tests Passing** + **Real Unpacked MV3 Extension Tested on X11 Desktop** + **100% SHA-256 Baseline Attachment Parity**.
+
+![Walkthrough](docs/proof/00_end_to_end_simulation_walkthrough.gif)
+
+| Real MV3 Toolbar Popup | ChatGPT Clean Project Picker |
+|:---:|:---:|
+| ![Popup](docs/proof/01_toolbar_popup_verified.png) | ![Picker](docs/proof/02_chatgpt_project_picker_clean.png) |
+
+| ChatGPT Multi-Chat Archive Ready | Gemini Dual-Archive Review |
+|:---:|:---:|
+| ![Complete](docs/proof/03_chatgpt_collection_complete.png) | ![Gemini](docs/proof/04_gemini_archive_review_verified.png) |

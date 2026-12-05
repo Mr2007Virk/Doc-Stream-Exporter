@@ -1,0 +1,5 @@
+node_modules/
+doc-stream-exporter/node_modules/
+doc-stream-exporter/dist/
+*.crdownload
+.DS_Store

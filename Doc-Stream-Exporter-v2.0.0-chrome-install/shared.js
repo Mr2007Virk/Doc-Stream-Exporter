@@ -9,6 +9,24 @@
   DSX.encodeUtf8 = (s) => enc.encode(s);
   DSX.decodeUtf8 = (b) => dec.decode(b);
 
+  /** Normalize supported browser binary containers without losing view offsets. */
+  DSX.normalizeBinary = async function (value) {
+    if (value instanceof Uint8Array) return new Uint8Array(value);
+    if (value instanceof ArrayBuffer) return new Uint8Array(value.slice(0));
+    if (ArrayBuffer.isView(value)) {
+      return new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+    }
+    if (typeof Blob !== 'undefined' && value instanceof Blob) return new Uint8Array(await value.arrayBuffer());
+    throw new TypeError('Attachment downloader returned no supported binary data.');
+  };
+
+  /** Stable, collision-free attachment path within one conversation archive. */
+  DSX.attachmentPath = function (index, name) {
+    const n = Number(index);
+    if (!Number.isInteger(n) || n < 0) throw new TypeError('Attachment index must be a non-negative integer.');
+    return 'attachments/' + String(n + 1).padStart(3, '0') + '-' + DSX.sanitizeFilename(name, 'file');
+  };
+
   DSX.sanitizeFilename = function (name, fallback) {
     let n = String(name == null ? '' : name)
       .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
@@ -150,15 +168,38 @@
 
   /** entries: [{name:string, data:Uint8Array}] -> Uint8Array (.zip) */
   DSX.makeZip = function (entries, date) {
+    if (!Array.isArray(entries)) throw new TypeError('ZIP entries must be an array.');
+    if (entries.length > 65535) throw new RangeError('ZIP cannot contain more than 65,535 entries.');
+    const usedPaths = new Set();
+    const normalizedEntries = entries.map((entry) => {
+      if (!entry || typeof entry.name !== 'string' || !entry.name || entry.name.startsWith('/') || /^[A-Za-z]:/.test(entry.name) || entry.name.includes(String.fromCharCode(92))) {
+        throw new TypeError('ZIP entry names must be non-empty relative paths using forward slashes.');
+      }
+      const parts = entry.name.split('/');
+      if (parts.some((part) => !part || part === '.' || part === '..')) throw new TypeError('ZIP entry path contains an unsafe path segment: ' + entry.name);
+      const key = entry.name.normalize('NFC').toLowerCase();
+      if (usedPaths.has(key)) throw new Error('Duplicate ZIP entry path: ' + entry.name);
+      usedPaths.add(key);
+      const nameBytes = enc.encode(entry.name);
+      if (nameBytes.length > 65535) throw new RangeError('ZIP entry path is too long: ' + entry.name);
+      let data = entry.data;
+      if (!(data instanceof Uint8Array)) {
+        if (data instanceof ArrayBuffer) data = new Uint8Array(data);
+        else if (ArrayBuffer.isView(data)) data = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        else throw new TypeError('ZIP entry data must be binary: ' + entry.name);
+      }
+      return { name: entry.name, nameBytes, data };
+    });
     date = date || new Date();
     const dosTime = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
     const dosDate = ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
     const parts = [];
     const central = [];
     let offset = 0;
-    for (const e of entries) {
-      const name = enc.encode(e.name);
+    for (const e of normalizedEntries) {
+      const name = e.nameBytes;
       const data = e.data;
+      if (data.length > 0xffffffff) throw new RangeError('ZIP entry exceeds the supported 4 GiB limit: ' + e.name);
       const crc = DSX.crc32(data);
 
       const lh = new Uint8Array(30 + name.length);
@@ -194,9 +235,15 @@
       ch.set(name, 46);
       central.push(ch);
 
-      offset += lh.length + data.length;
+      const nextOffset = offset + lh.length + data.length;
+      if (!Number.isSafeInteger(nextOffset) || nextOffset > 0xffffffff) {
+        throw new RangeError('ZIP local data exceeds the supported ZIP32 offset limit.');
+      }
+      offset = nextOffset;
     }
     const cdSize = central.reduce((s, c) => s + c.length, 0);
+    if (!Number.isSafeInteger(cdSize) || cdSize > 0xffffffff) throw new RangeError('ZIP central directory exceeds the supported 4 GiB limit.');
+    if (offset + cdSize + 22 > 0xffffffff) throw new RangeError('ZIP archive exceeds the supported ZIP32 size limit.');
     const end = new Uint8Array(22);
     const ev = new DataView(end.buffer);
     ev.setUint32(0, 0x06054b50, true);
