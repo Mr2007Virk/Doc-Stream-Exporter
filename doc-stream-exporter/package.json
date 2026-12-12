@@ -1,6 +1,6 @@
 {
   "name": "doc-stream-exporter",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "scripts": {
     "check": "for f in shared.js background.js options.js popup.js content/*.js; do node --check $f || exit 1; done",
