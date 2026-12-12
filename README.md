@@ -1,5 +1,9 @@
 # Doc Stream Exporter
 
+<p align="center">
+  <img src="assets/doc_stream_logo.png" alt="Doc Stream Exporter Logo" width="180">
+</p>
+
 A Chrome extension for exporting supported AI chat conversations and their attached files.
 
 ## Choose what you need

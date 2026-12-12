@@ -9,7 +9,7 @@ trap 'rm -rf "$BUILD_DIR"' EXIT
 
 cp "$SOURCE_DIR/manifest.json" "$SOURCE_DIR/shared.js" "$SOURCE_DIR/background.js" \
   "$SOURCE_DIR/options.html" "$SOURCE_DIR/options.js" "$SOURCE_DIR/popup.html" \
-  "$SOURCE_DIR/popup.js" "$SOURCE_DIR/README.md" "$BUILD_DIR/"
+  "$SOURCE_DIR/popup.js" "$SOURCE_DIR/icon.png" "$SOURCE_DIR/README.md" "$BUILD_DIR/"
 cp -R "$SOURCE_DIR/content" "$BUILD_DIR/content"
 
 if [ ! -d "$INSTALL_DIR" ]; then
