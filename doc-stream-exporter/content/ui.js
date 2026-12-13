@@ -143,6 +143,7 @@
       h('button', { class: 'btn', text: 'Browse page sections…', onclick: handlers.browse }),
       h('button', { class: 'btn', text: 'Build archive review', onclick: handlers.archive }),
       h('button', { class: 'btn small', text: 'Settings', onclick: () => DSX.exporter.openSettings() }),
+      h('button', { class: 'btn small', text: 'Cancel collection', disabled: true, onclick: handlers.cancel }),
       h('div', { class: 'hint', text: 'Reads visible conversation content, scrolls through it, and collects accessible files.' })
     );
     const min = h('button', { title: 'Minimise', text: '–' });
@@ -170,6 +171,11 @@
     UI.root.append(panel);
     UI.panel = panel;
     UI.resumeButton = body.querySelectorAll('button')[2];
+    UI.cancelButton = body.querySelectorAll('button')[8];
+  };
+
+  UI.setCancelEnabled = function (enabled) {
+    if (UI.cancelButton) UI.cancelButton.disabled = !enabled;
   };
 
   UI.setResumeEnabled = function (enabled) {

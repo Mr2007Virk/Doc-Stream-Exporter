@@ -578,6 +578,19 @@
     await chrome.storage.local.remove(STATE_KEY);
   };
 
+  // A stored collection blocks a new start while it is running, paused, or complete
+  // but not yet exported. Cancelled and exported collections never block.
+  P.blockingReason = function (state) {
+    if (!state) return null;
+    if (state.status === 'running' || state.status === 'paused') {
+      return 'A collection is already ' + state.status + '. Resume and finish it, or press Cancel collection, before starting a new one.';
+    }
+    if (state.status === 'complete' && !state.exportedAt) {
+      return 'A finished collection has not been downloaded yet. Download its ZIP, or press Cancel collection, before starting a new one.';
+    }
+    return null;
+  };
+
   P.begin = async function (selection) {
     if (!selection || !Array.isArray(selection.conversations) || !selection.conversations.length) {
       throw new Error('Select at least one conversation before starting the collection.');
@@ -605,6 +618,9 @@
     });
     const format = selection.format || 'structured';
     if (!['structured', 'combined'].includes(format)) throw new Error('Choose a supported archive format.');
+    const existing = await P.getState();
+    const blocked = P.blockingReason(existing);
+    if (blocked) throw new Error(blocked);
     const collectionId = makeCollectionId();
     // Probe IndexedDB readwrite readiness on isolated staging keys ONLY so prior committed
     // archive records are never deleted if transaction aborts or Chrome storage write fails.
@@ -705,6 +721,20 @@
     await P.setState(nextState);
     Object.assign(state, nextState);
     return state;
+  };
+
+  // Marks the stored collection as downloaded. It only stamps the state; records are never deleted.
+  P.markExported = async function (state) {
+    const stored = await P.getState();
+    if (!stored || !state || stored.status !== 'complete' || stored.collectionId !== state.collectionId) return stored;
+    if (stored.exportedAt) return stored;
+    const nextState = Object.assign({}, stored, {
+      exportedAt: new Date().toISOString(),
+      conversations: (stored.conversations || []).map((item) => Object.assign({}, item)),
+      errors: (stored.errors || []).slice()
+    });
+    await P.setState(nextState);
+    return nextState;
   };
 
   P.cancel = async function () {

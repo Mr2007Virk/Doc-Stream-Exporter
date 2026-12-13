@@ -209,7 +209,12 @@
     DSX.ui.projectResult(
       'Captured ' + records.length + ' of ' + state.conversations.length + ' conversations. ' +
       state.errors.length + ' conversation(s) failed. Use Priority Triage below to optionally untick P3–P4 chats before downloading; all Personal Knowledge ("iron in the plastic") stays preserved.',
-      (includedUrls) => downloadProjectZip(buildProjectEntries(includedUrls), filename),
+      async (includedUrls) => {
+        downloadProjectZip(buildProjectEntries(includedUrls), filename);
+        try { await DSX.project.markExported(state); }
+        catch (error) { DSX.ui.toast('The ZIP was downloaded, but the collection could not be marked as exported: ' + (error.message || String(error)), 8000); }
+        refreshCollectionButtons();
+      },
       triageItems
     );
   }
@@ -249,6 +254,7 @@
     try {
       if (state && state.status === 'running') await DSX.project.pause(state, reason);
       DSX.ui.setResumeEnabled(true);
+      refreshCollectionButtons();
       DSX.ui.toast(reason + ' The collection is durably paused; retry only after the storage problem is resolved.', 10000);
     } catch (pauseError) {
       DSX.ui.toast(reason + ' A durable pause could not be saved: ' + (pauseError.message || String(pauseError)), 10000);
@@ -266,6 +272,7 @@
       if (!current) {
         await DSX.project.finish(state);
         await exportProject(state);
+        refreshCollectionButtons();
         projectRunning = false;
         return;
       }
@@ -310,6 +317,7 @@
         progress.close();
         projectRunning = false;
         DSX.ui.setResumeEnabled(true);
+        refreshCollectionButtons();
         DSX.ui.toast(reason + ' No partial capture was marked complete and no later conversation was skipped ahead. Review or manually load more of the conversation, then use “Resume paused collection”.', 12000);
         return;
       }
@@ -389,6 +397,14 @@
     }
   }
 
+  function refreshCollectionButtons() {
+    if (!DSX.project || typeof DSX.project.getState !== 'function') return Promise.resolve();
+    return DSX.project.getState().then((state) => {
+      if (DSX.ui.setResumeEnabled) DSX.ui.setResumeEnabled(!!state && state.status === 'paused');
+      if (DSX.ui.setCancelEnabled) DSX.ui.setCancelEnabled(!!DSX.project.blockingReason(state));
+    }).catch((error) => DSX.ui.toast('Could not read collection state: ' + error.message, 7000));
+  }
+
   async function startProjectCollection(selection) {
     try {
       if (!selection || !Array.isArray(selection.conversations) || !selection.conversations.length) throw new Error('No conversations were selected.');
@@ -448,9 +464,20 @@
         if (!state || state.status !== 'paused') throw new Error('There is no paused collection to resume.');
         await DSX.project.resume(state);
         DSX.ui.setResumeEnabled(false);
+        refreshCollectionButtons();
         DSX.ui.toast('Resuming the paused collection from the same conversation. The scanner will check completeness again.', 5000);
         await continueProjectCollection();
       } catch (error) { DSX.ui.toast('Could not resume collection: ' + error.message, 7000); }
+    },
+    cancel: async () => {
+      try {
+        const state = await DSX.project.getState();
+        if (!DSX.project.blockingReason(state)) { await refreshCollectionButtons(); return; }
+        if (typeof g.confirm === 'function' && !g.confirm('Cancel the current collection? Records already captured stay stored; nothing is deleted, but this collection can no longer be resumed or exported.')) return;
+        await DSX.project.cancel();
+        DSX.ui.toast('Collection cancelled. You can start a new one.', 5000);
+      } catch (error) { DSX.ui.toast('Could not cancel collection: ' + error.message, 7000); }
+      await refreshCollectionButtons();
     },
     whole: exportWholeThread,
     archive: buildArchiveReview
@@ -486,8 +513,7 @@
 
   if (DSX.project && typeof DSX.project.getState === 'function') {
     checkPendingProjectImport().catch(() => {});
-    DSX.project.getState().then((state) => DSX.ui.setResumeEnabled(!!state && state.status === 'paused'))
-      .catch((error) => DSX.ui.toast('Could not read collection state: ' + error.message, 7000));
+    refreshCollectionButtons();
     continueProjectCollection().catch((error) => DSX.ui.toast('Could not resume project collection: ' + error.message, 8000));
   }
 })(globalThis);

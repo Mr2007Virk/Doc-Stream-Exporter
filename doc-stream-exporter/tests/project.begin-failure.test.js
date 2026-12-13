@@ -13,7 +13,9 @@ const B = url('b'); // old record, re-selected
 const D = url('d'); // pending in the old paused/running queue
 const E = url('e'); // new to the second selection
 const C = url('unrelated'); // old record belonging to no queue
-const STATES = ['paused', 'running', 'complete'];
+// Only states that may legitimately be followed by a new start. Running, paused and
+// unexported-complete queues are blocked by the start guard (project.start-guard.test.js).
+const STATES = ['cancelled', 'complete'];
 const NEW_SELECTION = { conversations: [{ url: A + '?model=x', title: 'A' }, { url: B, title: 'B' }, { url: E, title: 'E' }] };
 const OPTS = { timeout: 30000 };
 
@@ -29,6 +31,7 @@ async function seed(world, status) {
   for (const [u, order] of [[A, 1], [B, 2], [C, 9]]) await world.P.saveRecord(oldRecord(u, order));
   await world.P.setState({
     version: 1, status, format: 'structured', startedAt: '2026-01-01T00:00:00.000Z',
+    ...(status === 'complete' ? { exportedAt: '2026-01-01T01:00:00.000Z' } : {}),
     index: status === 'complete' ? ids.length : 2, errors: [],
     conversations: ids.map((u, i) => ({
       id: u, url: u, title: 'Title ' + (i + 1), exportOrder: i + 1,
@@ -261,41 +264,5 @@ for (const status of STATES) {
     assert.ok(![...zip.values()].some((d) => d.includes('OLD capture')), 'stale content in ZIP');
     assert.deepEqual(JSON.parse(zip.get('project-manifest.json')).failedConversations.map((c) => c.url), [A]);
     assert.equal(world.state().errors.length, 1);
-  });
-}
-
-/*
- * S11 covers paused and running only. A complete queue has no resume or
- * re-export path in main.js, so there is no product flow to drive for it.
- */
-for (const status of ['paused', 'running']) {
-  test(`S11 [old ${status}]: after a failed start the old archive still exports in full`, OPTS, async (t) => {
-    const world = createWorld(t);
-    const before = await seed(world, status);
-    world.storageFault = 'reject';
-    await assert.rejects(world.P.begin(NEW_SELECTION), /INJECTED/);
-    assert.equal(world.fired.storageReject, 1, 'fault did not fire');
-    assert.deepStrictEqual(world.state(), before.state);
-
-    const page = world.boot(D); // a running queue continues by itself
-    if (status === 'paused') {
-      await waitFor(() => page.handlers, 'panel');
-      await page.handlers.resume();
-    }
-    await waitFor(() => page.download || page.toasts.some((m) => /stopped/i.test(m)), 'export or a stop message');
-    assert.ok(page.download, 'no ZIP offered. Queue status: ' + world.state().status + '. ' + page.toasts.join(' | '));
-
-    const zip = await world.download(page);
-    const saved = [...zip].filter(([n]) => n.endsWith('/conversation.json')).map(([, d]) => JSON.parse(d));
-    assert.deepEqual(saved.map((c) => [c.sourceUrl, c.segments[0].text]),
-      [[A, 'OLD capture of /c/a'], [B, 'OLD capture of /c/b'], [D, 'NEW capture of /c/d']]);
-    for (const [prefix, order] of [['001', 1], ['002', 2]]) {
-      const name = [...zip.keys()].find((n) => n.startsWith('conversations/' + prefix) && n.endsWith('attachments/001-f.bin'));
-      assert.deepEqual([...zip.get(name)], [0, order, 255], 'old attachment bytes differ');
-    }
-    assert.equal(world.state().status, 'complete');
-    assert.ok(world.state().conversations.every((c) => c.status === 'complete'));
-    const after = new Map((await world.dump()).map((r) => [r.url, r]));
-    before.records.forEach((r) => assert.deepStrictEqual(after.get(r.url), r));
   });
 }
