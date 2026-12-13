@@ -62,6 +62,23 @@ test('UI smoke: panel mounts, dialog renders, local export builds a ZIP', { skip
   assert.strictEqual(panel.style.display, '');
   assert.strictEqual(DSX.ui.togglePanel(), false);
 
+  // Resume and Cancel buttons are each wired to their own setter, not to each other.
+  const buttonByText = (text) => [...host.shadowRoot.querySelectorAll('.panel button')].find((b) => b.textContent === text);
+  const resumeBtn = buttonByText('Resume paused collection');
+  const cancelBtn = buttonByText('Cancel collection');
+  assert.ok(resumeBtn && cancelBtn);
+  assert.strictEqual(resumeBtn.disabled, true);
+  assert.strictEqual(cancelBtn.disabled, true);
+  DSX.ui.setCancelEnabled(true);
+  assert.strictEqual(cancelBtn.disabled, false);
+  assert.strictEqual(resumeBtn.disabled, true);
+  DSX.ui.setResumeEnabled(true);
+  assert.strictEqual(resumeBtn.disabled, false);
+  DSX.ui.setCancelEnabled(false);
+  DSX.ui.setResumeEnabled(false);
+  assert.strictEqual(cancelBtn.disabled, true);
+  assert.strictEqual(resumeBtn.disabled, true);
+
   // dialog renders
   DSX.ui.openExport({ segments: segs.map((s, i) => ({ id: i + 1, text: s.text })), attachments: [], title: 'My chat', sourceUrl: location.href });
   await new Promise((r) => setTimeout(r, 20));
