@@ -639,17 +639,33 @@
     return state && state.conversations ? state.conversations[state.index] || null : null;
   };
 
+  // Re-reads the stored queue and refuses to write unless it is still the same running
+  // collection at the same position. A tab holds its queue in memory while it captures,
+  // so Cancel (or another tab) may have changed the stored state in the meantime.
+  // chrome.storage has no compare-and-set, so a small window remains between this
+  // read and the write that follows it.
+  async function assertStoredRunning(state, what) {
+    const stored = await P.getState();
+    if (!stored || stored.status !== 'running' || stored.collectionId !== state.collectionId || stored.index !== state.index) {
+      const error = new Error('This collection was cancelled or changed in another tab, so ' + what + ' was not saved.');
+      error.code = 'DSX_COLLECTION_CHANGED';
+      throw error;
+    }
+  }
+
   P.completeCurrent = async function (state, record) {
     const current = P.current(state);
     if (!state || state.status !== 'running' || !current || current.status !== 'pending') {
       throw new Error('There is no pending conversation in this collection to complete.');
     }
+    await assertStoredRunning(state, 'this conversation');
     const resolvedTitle = (record && typeof record.title === 'string' && record.title.trim())
       ? record.title.trim()
       : current.title;
     const recordPayload = Object.assign({}, record, { url: current.url, title: resolvedTitle, exportOrder: current.exportOrder });
     if (state.collectionId !== undefined) recordPayload.collectionId = state.collectionId;
     await P.saveRecord(recordPayload);
+    await assertStoredRunning(state, 'this conversation');
     // Persist a separate next-state snapshot first. If Chrome storage rejects
     // the write, the caller's in-memory queue remains pending and can recover
     // the already-committed IndexedDB record without an accidental skip.
@@ -668,6 +684,7 @@
     const current = P.current(state);
     if (!state || state.status !== 'running' || !current || current.status !== 'pending') return state;
     const message = String(error || 'Unknown capture error');
+    await assertStoredRunning(state, 'this failure');
     const nextState = Object.assign({}, state, {
       conversations: state.conversations.map((item, index) => index === state.index
         ? Object.assign({}, item, { status: 'failed', error: message })
@@ -684,6 +701,7 @@
     if (!state || state.status !== 'running' || state.index < state.conversations.length) {
       throw new Error('The collection cannot finish while conversations remain pending.');
     }
+    await assertStoredRunning(state, 'the finished collection');
     const nextState = Object.assign({}, state, {
       status: 'complete',
       completedAt: new Date().toISOString(),
@@ -697,6 +715,7 @@
 
   P.pause = async function (state, reason) {
     if (!state || state.status !== 'running') throw new Error('Only a running collection can be paused.');
+    await assertStoredRunning(state, 'the pause');
     const nextState = Object.assign({}, state, {
       status: 'paused',
       pauseReason: String(reason || 'Collection paused because capture completeness could not be verified.'),

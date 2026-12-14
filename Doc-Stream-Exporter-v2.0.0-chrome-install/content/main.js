@@ -352,6 +352,12 @@
     } catch (error) {
       if (activeProgress) activeProgress.close();
       projectRunning = false;
+      if (error && error.code === 'DSX_COLLECTION_CHANGED') {
+        // Cancelled, or advanced by another tab: stop without touching whatever is stored now.
+        DSX.ui.toast('Collection stopped. ' + error.message, 8000);
+        refreshCollectionButtons();
+        return;
+      }
       if (error.stopQueue) {
         try {
           const latest = await DSX.project.getState();

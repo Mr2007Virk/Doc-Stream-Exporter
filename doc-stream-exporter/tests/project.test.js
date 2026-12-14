@@ -365,6 +365,8 @@ test('completeCurrent does not advance in-memory queue when Chrome state persist
   let shouldFail = true;
   const originalSave = project.saveRecord;
   const originalSet = project.setState;
+  const originalGet = project.getState;
+  project.getState = async () => state; // the stored queue still matches this tab's copy
   project.saveRecord = async (record) => { saved = record; };
   project.setState = async (next) => {
     if (shouldFail) throw new Error('simulated chrome.storage failure');
@@ -382,6 +384,7 @@ test('completeCurrent does not advance in-memory queue when Chrome state persist
   } finally {
     project.saveRecord = originalSave;
     project.setState = originalSet;
+    project.getState = originalGet;
   }
 });
 
@@ -395,6 +398,8 @@ test('failCurrent does not advance queue state when Chrome storage rejects the w
     conversations: [{ url: 'https://chatgpt.com/c/one', title: 'One', status: 'pending', error: null }]
   };
   const originalSet = project.setState;
+  const originalGet = project.getState;
+  project.getState = async () => state; // the stored queue still matches this tab's copy
   project.setState = async () => { throw new Error('simulated storage failure'); };
   try {
     await assert.rejects(project.failCurrent(state, 'capture failed'), /simulated storage failure/);
@@ -403,6 +408,7 @@ test('failCurrent does not advance queue state when Chrome storage rejects the w
     assert.equal(state.errors.length, 0);
   } finally {
     project.setState = originalSet;
+    project.getState = originalGet;
   }
 });
 

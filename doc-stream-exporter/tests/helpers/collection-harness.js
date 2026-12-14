@@ -165,6 +165,7 @@ function createWorld(t) {
     DSX.scanner = { async deepScan() {
       page.scans++;
       if (options.failScan) { page.scanFailures++; throw new Error('INJECTED scan failure'); }
+      if (options.onScan) await options.onScan(page);
       return { segments: [{ id: 1, order: 1, text: 'NEW capture of ' + url.pathname }], attachments: [], capture: { complete: true, warnings: [] } };
     } };
     require(MODULES[3]);
