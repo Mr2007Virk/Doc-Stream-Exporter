@@ -1,7 +1,7 @@
 # Doc Stream Exporter — Verified Engineering, Baseline Cross-Check & Vercel Labs Desktop Proof
 
 - **Real Unpacked MV3 Extension Loaded (`chrome-extension://fioglgihpbgbcekmkhidnhjoelpiaaic`):** `Service Worker Verified = True`
-- **Automated Node.js Gate:** `101 / 101 Passing (# fail 0)` | `0 Vulnerabilities` | `100% Pack Parity`
+- **Automated Node.js Gate:** `128 / 128 Passing (# fail 0, `v2.0.5`)` | `0 Vulnerabilities` | `100% Pack Parity`
 - **Vercel Labs Command-by-Command Execution Log:** [`VERCEL_LABS_USAGE_LOG.md`](VERCEL_LABS_USAGE_LOG.md)
 - **Live Chrome Baseline Cross-Check (`project-archive_2026-12-04_2158`):** `100.00%` section match on *Documentation status update* & `99.92%` on *Extension Activation Design* (`+128` alternate-branch turns & `+14` extra attachments with `100%` SHA-256 binary parity).
 
@@ -56,3 +56,13 @@
   }
 }
 ```
+
+### `v2.0.5` Mock-Page Verification in Real Chromium (Chrome 160)
+
+- **Automated Test Suite (`v2.0.5`):** `128/128` passing (`0` failed, `0` high vulnerabilities, `100%` source/install parity).
+- **Full Layer 4 Report (including initial S7 harness navigation race + re-run):** [`v2.0.5/LAYER4_VERIFICATION_REPORT.md`](v2.0.5/LAYER4_VERIFICATION_REPORT.md)
+- *Note: The screenshots below are **mock-page verification in real Chromium (Chrome 160)** against locally routed mock HTML pages, not live ChatGPT or Gemini.*
+
+| Blocked Start on Unexported Queue (Mock Page, Real Chromium — Chrome 160) | Progress-Card `Cancelling…` (Mock Page, Real Chromium — Chrome 160) |
+|---|---|
+| ![Blocked Start — mock-page verification in real Chromium (Chrome 160)](v2.0.5/verify_02_blocked_unexported_mock.png) | ![Progress Card Cancelling — mock-page verification in real Chromium (Chrome 160)](v2.0.5/verify_04_progress_cancelling_mock.png) |
