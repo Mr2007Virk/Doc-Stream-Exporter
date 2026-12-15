@@ -34,7 +34,7 @@ For setup, configuration, feature details, and development commands, open the [f
 
 - **Full Verification Dossier:** [`docs/proof/ACHIEVEMENT_PROOF.md`](docs/proof/ACHIEVEMENT_PROOF.md)
 - **Recorded Vercel Labs (`agent-desktop` + `agent-browser`) CLI Ledger:** [`docs/proof/VERCEL_LABS_USAGE_LOG.md`](docs/proof/VERCEL_LABS_USAGE_LOG.md)
-- **101/101 Automated Tests Passing** + **Real Unpacked MV3 Extension Tested on X11 Desktop** + **100% SHA-256 Baseline Attachment Parity**.
+- **128/128 Automated Tests Passing (`v2.0.5`)** + **Real Unpacked MV3 Extension Tested on X11 Desktop** + **100% SHA-256 Baseline Attachment Parity**.
 
 ![Walkthrough](docs/proof/00_end_to_end_simulation_walkthrough.gif)
 
@@ -45,3 +45,13 @@ For setup, configuration, feature details, and development commands, open the [f
 | ChatGPT Multi-Chat Archive Ready | Gemini Dual-Archive Review |
 |:---:|:---:|
 | ![Complete](docs/proof/03_chatgpt_collection_complete.png) | ![Gemini](docs/proof/04_gemini_archive_review_verified.png) |
+
+### `v2.0.5` Mock-Page Verification in Real Chromium (Chrome 160)
+
+- **Automated Test Suite (`v2.0.5`):** `128/128` passing (`0` failed, `0` high vulnerabilities, `100%` source/install parity).
+- **Full Layer 4 Report (including initial S7 harness navigation race + re-run):** [`docs/proof/v2.0.5/LAYER4_VERIFICATION_REPORT.md`](docs/proof/v2.0.5/LAYER4_VERIFICATION_REPORT.md)
+- *Note: All automated Layer 4 results and screenshots are **mock-page verification in real Chromium (Chrome 160)** against locally routed mock HTML pages, not live ChatGPT or Gemini.*
+
+| Blocked Start on Unexported Queue (Mock Page, Real Chromium — Chrome 160) | Progress-Card `Cancelling…` (Mock Page, Real Chromium — Chrome 160) |
+|---|---|
+| ![Blocked Start — mock-page verification in real Chromium (Chrome 160)](docs/proof/v2.0.5/verify_02_blocked_unexported_mock.png) | ![Progress Card Cancelling — mock-page verification in real Chromium (Chrome 160)](docs/proof/v2.0.5/verify_04_progress_cancelling_mock.png) |
