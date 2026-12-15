@@ -477,16 +477,48 @@
   UI.stopTarget = function () { if (UI._stopTarget) UI._stopTarget(); };
 
   /* ---------- progress card ---------- */
-  UI.progress = function (title) {
+  // options.onCancel (optional): async function that returns false when the cancel did not
+  // go ahead (declined or failed). The card then shows a Cancel button that switches to a
+  // disabled 'Cancelling…' state while the run stops, and is restored if the cancel did not happen.
+  UI.progress = function (title, options) {
+    const opts = options || {};
     const fill = h('i');
     const msg = h('div', { class: 'hint', text: 'Starting…' });
-    const card = h('div', { class: 'card narrow' },
+    let cancelling = false;
+    let cancelButton = null;
+    const parts = [
       h('header', {}, h('h2', { text: title })),
-      h('div', { class: 'scroll' }, h('div', { class: 'progress' }, fill), msg));
+      h('div', { class: 'scroll' }, h('div', { class: 'progress' }, fill), msg)
+    ];
+    if (typeof opts.onCancel === 'function') {
+      cancelButton = h('button', {
+        class: 'btn', text: 'Cancel collection',
+        onclick: async () => {
+          if (cancelling) return;
+          cancelling = true;
+          cancelButton.disabled = true;
+          cancelButton.textContent = 'Cancelling…';
+          let proceeded = false;
+          try { proceeded = (await opts.onCancel()) !== false; } catch (error) { proceeded = false; }
+          if (proceeded) {
+            msg.textContent = 'Cancelling… stopping after the current step. Nothing further will be saved.';
+          } else {
+            cancelling = false;
+            cancelButton.disabled = false;
+            cancelButton.textContent = 'Cancel collection';
+          }
+        }
+      });
+      parts.push(h('footer', {}, cancelButton));
+    }
+    const card = h('div', { class: 'card narrow' }, ...parts);
     const overlay = h('div', { class: 'overlay' }, card);
     UI.root.append(overlay);
     return {
-      update(pct, text) { if (pct != null) fill.style.width = pct + '%'; if (text) msg.textContent = text; },
+      update(pct, text) {
+        if (pct != null) fill.style.width = pct + '%';
+        if (text && !cancelling) msg.textContent = text;
+      },
       close() { overlay.remove(); }
     };
   };

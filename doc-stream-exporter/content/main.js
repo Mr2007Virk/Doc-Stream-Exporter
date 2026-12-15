@@ -5,6 +5,7 @@
   if (g.__dsxInstalled) return;
   g.__dsxInstalled = true;
   let projectRunning = false;
+  let projectCancelRequested = false;
 
   const pageTitle = () =>
     document.title.replace(/\s*[-|\u2013]\s*(ChatGPT|Gemini|Google Gemini)\s*$/i, '').replace(/^(ChatGPT|Gemini)$/i, '').trim() || 'conversation';
@@ -261,11 +262,39 @@
     }
   }
 
+  // Set once the person cancels (panel button or the progress card). The capture loop checks it
+  // between steps so it stops promptly; the stored-state re-read in DSX.project is the backstop.
+  function throwIfCancelRequested() {
+    if (!projectCancelRequested) return;
+    const error = new Error('You cancelled this collection, so nothing further was saved.');
+    error.code = 'DSX_COLLECTION_CHANGED';
+    throw error;
+  }
+
+  // Returns true only when the collection was actually cancelled.
+  async function cancelCollection() {
+    try {
+      const state = await DSX.project.getState();
+      if (!DSX.project.blockingReason(state)) { await refreshCollectionButtons(); return false; }
+      if (typeof g.confirm === 'function' && !g.confirm('Cancel the current collection? Records already captured stay stored; nothing is deleted, but this collection can no longer be resumed or exported.')) return false;
+      await DSX.project.cancel();
+      projectCancelRequested = true;
+      DSX.ui.toast('Collection cancelled. You can start a new one.', 5000);
+      await refreshCollectionButtons();
+      return true;
+    } catch (error) {
+      DSX.ui.toast('Could not cancel collection: ' + error.message, 7000);
+      await refreshCollectionButtons();
+      return false;
+    }
+  }
+
   async function continueProjectCollection() {
     if (projectRunning || !g.chrome || !chrome.storage || !chrome.storage.local) return;
     const state = await DSX.project.getState();
     if (!state || state.status !== 'running') return;
     projectRunning = true;
+    projectCancelRequested = false;
     let activeProgress = null;
     try {
       const current = DSX.project.current(state);
@@ -305,11 +334,16 @@
         return;
       }
 
-      activeProgress = DSX.ui.progress('Collecting project conversations…');
+      activeProgress = DSX.ui.progress('Collecting project conversations…', { onCancel: cancelCollection });
       const progress = activeProgress;
       progress.update(null, 'Conversation ' + current.exportOrder + ' of ' + state.conversations.length + ': ' + current.title);
       const root = await waitForConversationReady(20000);
-      const scan = await captureFullConversation(root, (p) => progress.update(null, current.title + ' — ' + p.segments + ' sections, ' + p.attachments + ' files'));
+      throwIfCancelRequested();
+      const scan = await captureFullConversation(root, (p) => {
+        throwIfCancelRequested();
+        progress.update(null, current.title + ' — ' + p.segments + ' sections, ' + p.attachments + ' files');
+      });
+      throwIfCancelRequested();
       if (!scan.capture || scan.capture.complete !== true) {
         const reason = 'Collection paused at "' + current.title + '" because the scanner could not confirm that the entire conversation was reached. ' +
           ((scan.capture && scan.capture.warnings) || []).join(' ');
@@ -325,6 +359,7 @@
       for (let i = 0; i < scan.attachments.length; i++) {
         const source = scan.attachments[i];
         const attachment = Object.assign({}, source, { status: 'not-downloaded', data: null, filePath: null });
+        throwIfCancelRequested();
         try {
           const result = await DSX.downloadAttachment(source);
           attachment.data = await DSX.normalizeBinary(result && result.bytes);
@@ -475,16 +510,7 @@
         await continueProjectCollection();
       } catch (error) { DSX.ui.toast('Could not resume collection: ' + error.message, 7000); }
     },
-    cancel: async () => {
-      try {
-        const state = await DSX.project.getState();
-        if (!DSX.project.blockingReason(state)) { await refreshCollectionButtons(); return; }
-        if (typeof g.confirm === 'function' && !g.confirm('Cancel the current collection? Records already captured stay stored; nothing is deleted, but this collection can no longer be resumed or exported.')) return;
-        await DSX.project.cancel();
-        DSX.ui.toast('Collection cancelled. You can start a new one.', 5000);
-      } catch (error) { DSX.ui.toast('Could not cancel collection: ' + error.message, 7000); }
-      await refreshCollectionButtons();
-    },
+    cancel: cancelCollection,
     whole: exportWholeThread,
     archive: buildArchiveReview
   });

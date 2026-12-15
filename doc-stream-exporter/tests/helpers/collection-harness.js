@@ -151,7 +151,7 @@ function createWorld(t) {
   world.boot = function (href = HOME, options = {}) {
     world.reload();
     const url = new URL(href);
-    const page = { assigned: [], toasts: [], scans: 0, scanFailures: 0, download: null, handlers: null };
+    const page = { assigned: [], toasts: [], progressCount: 0, progressOptions: null, scans: 0, scanFailures: 0, download: null, handlers: null };
     define('location', { href: url.href, origin: url.origin, hostname: url.hostname, assign: (to) => page.assigned.push(to) });
     const main = { innerText: 'rendered conversation '.repeat(10), querySelectorAll: () => [{}] };
     define('document', { title: 'test', querySelector: () => main });
@@ -159,14 +159,14 @@ function createWorld(t) {
     DSX.ui = {
       mount() {}, buildPanel(handlers) { page.handlers = handlers; }, setResumeEnabled() {},
       toast(message) { page.toasts.push(message); },
-      progress() { return { update() {}, close() {} }; },
+      progress(title, options) { page.progressOptions = options || null; page.progressCount++; return { update() {}, close() {} }; },
       projectResult(message, download) { page.download = download; }
     };
     DSX.scanner = { async deepScan() {
       page.scans++;
       if (options.failScan) { page.scanFailures++; throw new Error('INJECTED scan failure'); }
       if (options.onScan) await options.onScan(page);
-      return { segments: [{ id: 1, order: 1, text: 'NEW capture of ' + url.pathname }], attachments: [], capture: { complete: true, warnings: [] } };
+      return { segments: [{ id: 1, order: 1, text: 'NEW capture of ' + url.pathname }], attachments: options.scanAttachments || [], capture: { complete: true, warnings: [] } };
     } };
     require(MODULES[3]);
     world.page = page;
