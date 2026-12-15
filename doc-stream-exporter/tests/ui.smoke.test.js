@@ -79,6 +79,47 @@ test('UI smoke: panel mounts, dialog renders, local export builds a ZIP', { skip
   assert.strictEqual(cancelBtn.disabled, true);
   assert.strictEqual(resumeBtn.disabled, true);
 
+  // Progress card: no Cancel unless onCancel is given; with it, the button shows 'Cancelling…',
+  // blocks repeat clicks, keeps the message, and restores itself if the cancel did not happen.
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const cardButtons = () => [...host.shadowRoot.querySelectorAll('.overlay .card footer button')];
+  const plain = DSX.ui.progress('Plain');
+  assert.strictEqual(cardButtons().length, 0, 'no Cancel button without onCancel');
+  plain.close();
+
+  let calls = 0;
+  let outcome = true;
+  const prog = DSX.ui.progress('Collecting', { onCancel: async () => { calls++; return outcome; } });
+  const btn = cardButtons()[0];
+  assert.ok(btn && btn.textContent === 'Cancel collection' && btn.disabled === false);
+  btn.click();
+  assert.strictEqual(btn.textContent, 'Cancelling…');
+  assert.strictEqual(btn.disabled, true);
+  await tick();
+  btn.click();
+  await tick();
+  assert.strictEqual(calls, 1, 'second click must not call onCancel again');
+  prog.update(null, 'later progress text');
+  const hint = host.shadowRoot.querySelector('.overlay .card .hint');
+  assert.match(hint.textContent, /Cancelling/, 'progress text must not overwrite the cancelling message');
+  prog.close();
+
+  outcome = false;
+  const declined = DSX.ui.progress('Collecting', { onCancel: async () => { calls++; return outcome; } });
+  const declinedBtn = cardButtons()[0];
+  declinedBtn.click();
+  await tick();
+  assert.strictEqual(declinedBtn.textContent, 'Cancel collection');
+  assert.strictEqual(declinedBtn.disabled, false, 'declined cancel restores the button');
+  declined.close();
+
+  const failing = DSX.ui.progress('Collecting', { onCancel: async () => { throw new Error('boom'); } });
+  const failingBtn = cardButtons()[0];
+  failingBtn.click();
+  await tick();
+  assert.strictEqual(failingBtn.disabled, false, 'failed cancel restores the button');
+  failing.close();
+
   // dialog renders
   DSX.ui.openExport({ segments: segs.map((s, i) => ({ id: i + 1, text: s.text })), attachments: [], title: 'My chat', sourceUrl: location.href });
   await new Promise((r) => setTimeout(r, 20));
