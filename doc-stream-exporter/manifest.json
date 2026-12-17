@@ -23,6 +23,12 @@
     "https://github.com/*",
     "https://api.github.com/*"
   ],
+  "optional_host_permissions": [
+    "https://claude.ai/*",
+    "https://share.gemini.google/*",
+    "https://vertexaisearch.cloud.google.com/*",
+    "https://generativelanguage.googleapis.com/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
@@ -39,6 +45,7 @@
       ],
       "js": [
         "shared.js",
+        "content/platforms.js",
         "content/scanner.js",
         "content/adapters.js",
         "content/archive.js",
