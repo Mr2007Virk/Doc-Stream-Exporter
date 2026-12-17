@@ -46,6 +46,7 @@
       "js": [
         "shared.js",
         "content/platforms.js",
+        "content/normalize.js",
         "content/scanner.js",
         "content/adapters.js",
         "content/archive.js",

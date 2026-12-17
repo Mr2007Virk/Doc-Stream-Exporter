@@ -335,6 +335,7 @@ async function exportToGithub(job, files, progress) {
 const CONTENT_SCRIPT_FILES = [
   'shared.js',
   'content/platforms.js',
+  'content/normalize.js',
   'content/scanner.js',
   'content/adapters.js',
   'content/archive.js',
@@ -625,6 +626,6 @@ if (typeof module !== 'undefined' && module.exports) {
     exportToDrive, exportToGithub, getAccounts, saveAccounts, listAccounts, googleToken,
     supportedPlatformForUrl, normalizeProjectShareUrl, listEligibleTabs, activateTabs,
     openProjectLinkImport, routePlatformLink, registerPlatformContentScripts,
-    isAllowedSender, isAllowedFetchUrl
+    isAllowedSender, isAllowedFetchUrl, CONTENT_SCRIPT_FILES
   };
 }

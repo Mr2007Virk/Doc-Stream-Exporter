@@ -8,17 +8,94 @@
   let projectCancelRequested = false;
 
   const pageTitle = () =>
-    document.title.replace(/\s*[-|\u2013]\s*(ChatGPT|Gemini|Google Gemini)\s*$/i, '').replace(/^(ChatGPT|Gemini)$/i, '').trim() || 'conversation';
+    document.title
+      .replace(/\s*[-|\u2013]\s*(ChatGPT|Claude|Gemini|Google Gemini|Gemini Enterprise)\s*$/i, '')
+      .replace(/^(ChatGPT|Claude|Gemini|Gemini Enterprise)$/i, '')
+      .trim() || 'conversation';
+
+  function queryDeep(root, selector) {
+    if (DSX.scanner && typeof DSX.scanner.querySelectorAllDeep === 'function') {
+      return DSX.scanner.querySelectorAllDeep(root, selector);
+    }
+    return root && root.querySelectorAll ? Array.from(root.querySelectorAll(selector)) : [];
+  }
+
+  function normalizeCaptureResult(raw, meta) {
+    if (DSX.normalize && typeof DSX.normalize.conversation === 'function') {
+      return DSX.normalize.conversation(raw, meta || {});
+    }
+    return raw;
+  }
 
   async function scanPage(root, progress) {
-    return DSX.scanner.deepScan(root, {
+    if (typeof DSX.detectGoogleAuthLoss === 'function' && g.location && /(gemini\.google|vertexaisearch\.cloud\.google\.com|accounts\.google\.com)/i.test(g.location.hostname || '')) {
+      DSX.detectGoogleAuthLoss({ root, url: g.location.href });
+    }
+    const scanRes = await DSX.scanner.deepScan(root, {
       onStep: (r) => DSX.discoverDomAttachments(r),
       onProgress: (p) => progress && progress(p)
+    });
+    return normalizeCaptureResult(scanRes, {
+      url: (g.location && g.location.href) || '',
+      title: pageTitle(),
+      method: 'dom'
     });
   }
 
   async function captureFullConversation(root, progress) {
+    const currentUrl = (g.location && g.location.href) || '';
+    if (typeof DSX.detectGoogleAuthLoss === 'function' && /(gemini\.google|vertexaisearch\.cloud\.google\.com|accounts\.google\.com)/i.test((g.location && g.location.hostname) || '')) {
+      DSX.detectGoogleAuthLoss({ root, url: currentUrl });
+    }
+
     const adapter = DSX.getAdapter && DSX.getAdapter();
+
+    // Contract 6: Strict API-first guard for Claude.
+    // On claude.ai when NOT on /share/{uuid}, NEVER fall through to scanPage() —
+    // not on HTTP errors, not on schema mismatch, and NOT even when getConversationId() returns ""
+    // (e.g., on claude.ai/project/{uuid} or malformed Claude paths).
+    if (adapter && adapter.id === 'claude' && !(typeof adapter.isSharePage === 'function' && adapter.isSharePage())) {
+      const cid = typeof adapter.getConversationId === 'function' ? adapter.getConversationId() : '';
+      if (!cid) {
+        const err = DSX.makeAdapterError
+          ? DSX.makeAdapterError(
+            'Claude API-first capture requires a /chat/{uuid} conversation URL; DOM fallback is disabled on non-share Claude pages.',
+            'UNSUPPORTED_PATH'
+          )
+          : Object.assign(new Error('Claude API-first capture requires a /chat/{uuid} conversation URL; DOM fallback is disabled on non-share Claude pages.'), { code: 'UNSUPPORTED_PATH' });
+        throw err;
+      }
+      if (progress) progress({ segments: 0, attachments: 0 });
+      const apiRes = await adapter.fetchConversation(cid);
+      if (!apiRes || !Array.isArray(apiRes.segments)) {
+        const schemaErr = DSX.makeAdapterError
+          ? DSX.makeAdapterError('Claude API response did not produce valid conversation segments.', 'SCHEMA_ERROR')
+          : Object.assign(new Error('Claude API response did not produce valid conversation segments.'), { code: 'SCHEMA_ERROR' });
+        throw schemaErr;
+      }
+      const normalized = normalizeCaptureResult(apiRes, {
+        platform: 'claude',
+        kind: 'live',
+        url: currentUrl,
+        conversationId: cid,
+        orgId: apiRes.source && apiRes.source.orgId,
+        method: 'api'
+      });
+      if (progress) progress({ segments: normalized.segments.length, attachments: normalized.attachments.length });
+      return normalized;
+    }
+
+    // Contract 4: Approved DOM waiver strictly for claude.ai/share/{uuid}
+    if (adapter && adapter.id === 'claudeDomFallback') {
+      return adapter.captureDom(root, progress, currentUrl);
+    }
+
+    // Contract 5: Gemini Consumer, Gemini Share, and Gemini Enterprise DOM/Shadow-DOM adapters
+    if (adapter && typeof adapter.captureDom === 'function' && (adapter.id === 'gemini' || adapter.id === 'geminiShare' || adapter.id === 'gemini-enterprise')) {
+      return adapter.captureDom(root, progress, currentUrl);
+    }
+
+    // Existing ChatGPT session-tree capture with automatic zero-cost fallback to rendered DOM deepScan
     if (adapter && typeof adapter.fetchConversation === 'function' && adapter.getConversationId && adapter.getConversationId()) {
       try {
         if (progress) progress({ segments: 0, attachments: 0 });
@@ -33,15 +110,26 @@
             });
             apiRes.capture.attachmentCount = apiRes.attachments.length;
           }
-          if (progress) progress({ segments: apiRes.segments.length, attachments: apiRes.attachments.length });
-          return apiRes;
+          const normalized = normalizeCaptureResult(apiRes, {
+            platform: adapter.id,
+            url: currentUrl,
+            conversationId: adapter.getConversationId(),
+            method: 'api'
+          });
+          if (apiRes.capture && apiRes.capture.method === 'session_conversation_tree') {
+            normalized.capture.method = 'session_conversation_tree';
+          }
+          if (progress) progress({ segments: normalized.segments.length, attachments: normalized.attachments.length });
+          return normalized;
         }
       } catch (_) {
-        // Automatic zero-cost fallback to rendered DOM deepScan
+        // Automatic zero-cost fallback to rendered DOM deepScan (ChatGPT only)
       }
     }
     return scanPage(root, progress);
   }
+  DSX.captureFullConversation = captureFullConversation;
+  DSX.waitForConversationReady = waitForConversationReady;
 
   async function scanElement(root, preferSessionTree) {
     const prog = DSX.ui.progress('Reading conversation…');
@@ -223,9 +311,16 @@
   function safeConversationUrl(item) {
     try {
       const url = new URL(item.url);
-      return url.protocol === 'https:' && url.origin === location.origin &&
-        (/chatgpt\.com$|chat\.openai\.com$/.test(url.hostname) ? /^(?:\/g\/g-p-[^/]+)?\/c\/[^/]+\/?$/i.test(url.pathname) :
-          /gemini\.google\.com$/.test(url.hostname) && /^\/app\/[^/]+(?:\/.*)?$/.test(url.pathname));
+      if (url.protocol !== 'https:' || url.origin !== location.origin) return false;
+      if (DSX.platforms && typeof DSX.platforms.classify === 'function') {
+        const classified = DSX.platforms.classify(item.url);
+        if (classified && (classified.kind === 'conversation' || classified.kind === 'share')) {
+          return true;
+        }
+      }
+      return /chatgpt\.com$|chat\.openai\.com$/.test(url.hostname)
+        ? /^(?:\/g\/g-p-[^/]+)?\/c\/[^/]+\/?$/i.test(url.pathname)
+        : (/gemini\.google\.com$/.test(url.hostname) && /^\/(?:u\/\d+\/)?app\/[^/]+(?:\/.*)?$/.test(url.pathname));
     } catch (_) { return false; }
   }
 
@@ -234,11 +329,19 @@
     const timeout = timeoutMs || 20000;
     let previousSignature = '';
     let stableTicks = 0;
+    const READY_MSG_SELECTOR = '[data-message-author-role], [data-testid="user-message"], .font-claude-message, .font-claude-response, message-content, .query-text, ucs-summary, .ucs-summary, ucs-message, [data-turn-role]';
     while (Date.now() - started < timeout) {
-      const root = document.querySelector('main') || document.querySelector('[role="main"]');
+      if (typeof DSX.detectGoogleAuthLoss === 'function' && g.location && /(gemini\.google|vertexaisearch\.cloud\.google\.com|accounts\.google\.com)/i.test(g.location.hostname || '')) {
+        DSX.detectGoogleAuthLoss({ root: document, url: g.location.href });
+      }
+      const rootCandidates = queryDeep(document, 'main, [role="main"], ucs-conversation');
+      const root = rootCandidates[0] || (document.querySelector && (document.querySelector('main') || document.querySelector('[role="main"]'))) || document.body;
       if (root) {
-        const messages = root.querySelectorAll('[data-message-author-role], message-content, .query-text');
-        const signature = messages.length + ':' + (root.innerText || '').length;
+        const messages = queryDeep(root, READY_MSG_SELECTOR);
+        const rootText = (DSX.scanner && typeof DSX.scanner.extractTextDeep === 'function')
+          ? DSX.scanner.extractTextDeep(root)
+          : (root.innerText || root.textContent || '');
+        const signature = messages.length + ':' + rootText.length;
         if (messages.length > 0 && signature === previousSignature) stableTicks++;
         else stableTicks = 0;
         previousSignature = signature;
@@ -246,8 +349,12 @@
       }
       await new Promise((resolve) => setTimeout(resolve, 350));
     }
-    const fallback = document.querySelector('main') || document.querySelector('[role="main"]');
-    if (fallback && (fallback.innerText || '').trim().length > 100) return fallback;
+    const fallbackCandidates = queryDeep(document, 'main, [role="main"], ucs-conversation');
+    const fallback = fallbackCandidates[0] || (document.querySelector && (document.querySelector('main') || document.querySelector('[role="main"]')));
+    const fallbackText = fallback
+      ? ((DSX.scanner && typeof DSX.scanner.extractTextDeep === 'function') ? DSX.scanner.extractTextDeep(fallback) : (fallback.innerText || ''))
+      : '';
+    if (fallback && fallbackText.trim().length > 100) return fallback;
     throw new Error('Conversation content did not become ready before the 20-second limit.');
   }
 
@@ -464,8 +571,8 @@
     scanElement(document.querySelector('main') || document.body, true);
   }
 
-  DSX.ui.mount();
-  DSX.ui.buildPanel({
+  if (DSX.ui && typeof DSX.ui.mount === 'function') DSX.ui.mount();
+  if (DSX.ui && typeof DSX.ui.buildPanel === 'function') DSX.ui.buildPanel({
     target: () => DSX.ui.startTarget(scanElement),
     browse: () => DSX.ui.browse(scanElement),
     project: async () => {
