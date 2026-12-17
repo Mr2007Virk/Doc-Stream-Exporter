@@ -21,6 +21,8 @@ const MODULES = [
   'shared.js',
   'content/platforms.js',
   'content/normalize.js',
+  'content/curate.js',
+  'content/importers.js',
   'content/archive.js',
   'content/project.js',
   'content/main.js'

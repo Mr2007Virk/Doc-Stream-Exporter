@@ -1,5 +1,6 @@
 /* Toolbar popup controller: deliberate single-tab, multi-tab, user-gesture optional
- * host permission requests, and multi-platform Project/Share/Conversation link routing. */
+ * host permission requests, multi-platform Project/Share/Conversation link routing,
+ * and optional user-gesture AI indexing permission + session key configuration. */
 (function (g) {
   'use strict';
 
@@ -69,9 +70,28 @@
       throw new Error('Permission was not granted for ' + origins.join(', ') + '.');
     }
     for (const origin of origins) {
-      await rpc({ type: 'dsx:register-platform', origins: [origin] });
+      if (origin !== OPTIONAL_HOST_ORIGINS['generativelanguage.googleapis.com']) {
+        await rpc({ type: 'dsx:register-platform', origins: [origin] });
+      }
     }
     return true;
+  }
+
+  // Strictly invoked inside a click user-gesture handler when opting into AI link indexing
+  async function requestAiIndexingOptIn(apiKey, opts) {
+    const options = opts || {};
+    const origin = OPTIONAL_HOST_ORIGINS['generativelanguage.googleapis.com'];
+    const granted = await requestOriginPermission([origin]);
+    if (!granted) {
+      throw new Error('Optional permission was not granted for ' + origin + '.');
+    }
+    return rpc({
+      type: 'dsx:ai-set-session-key',
+      enabled: true,
+      apiKey: String(apiKey || '').trim(),
+      model: options.model || 'gemini-2.0-flash',
+      persistOptIn: options.persistOptIn === true
+    });
   }
 
   async function initPopup(doc) {
@@ -183,6 +203,20 @@
     settingsBtn.addEventListener('click', () => {
       rpc({ type: 'dsx:open-options' }).catch((err) => setStatus(err.message, true));
     });
+
+    const aiBtn = doc.getElementById('btn-enable-ai');
+    const aiKeyInput = doc.getElementById('ai-session-key');
+    if (aiBtn) {
+      aiBtn.addEventListener('click', async () => {
+        const keyVal = aiKeyInput ? String(aiKeyInput.value || '').trim() : '';
+        if (!keyVal) { setStatus('Enter a Gemini API key for this browser session first.', true); return; }
+        try {
+          await requestAiIndexingOptIn(keyVal, { persistOptIn: false });
+          if (aiKeyInput) aiKeyInput.value = '';
+          setStatus('Enabled session-only AI link indexing (stored in chrome.storage.session only).');
+        } catch (err) { setStatus(err.message, true); }
+      });
+    }
   }
 
   if (typeof document !== 'undefined' && document.getElementById && document.getElementById('btn-open-current')) {
@@ -190,6 +224,6 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { initPopup, requiredOriginForUrl, requestOriginPermission };
+    module.exports = { initPopup, requiredOriginForUrl, requestOriginPermission, requestAiIndexingOptIn };
   }
 })(globalThis);

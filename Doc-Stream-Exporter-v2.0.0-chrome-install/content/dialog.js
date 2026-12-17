@@ -224,6 +224,15 @@
 
     /* ----- footer ----- */
     el.sum = h('div', { class: 'sum' });
+    el.curate = (DSX.archive && typeof DSX.archive.openCuration === 'function')
+      ? h('button', { class: 'btn small', text: 'Curate & Import…', onclick: () => {
+          DSX.archive.openCuration([{
+            title: el.title.value.trim() || data.title || 'Conversation',
+            url: data.sourceUrl || 'dsx://current-conversation',
+            segments: data.segments.filter((s) => segSel.has(s.id))
+          }], { title: el.title.value.trim() || data.title });
+        } })
+      : null;
     el.export = h('button', { class: 'btn primary', text: 'Export', onclick: start });
     el.cancel = h('button', { class: 'btn', text: 'Close', onclick: () => UI.closeExport() });
 
@@ -312,7 +321,7 @@
           h('div', { class: 'dest' }, el.destCards), el.gPanel, el.hPanel,
           h('div', { class: 'hint', text: 'Local downloads are a single .txt, or a single .zip when files are included.' })),
         el.runArea),
-      h('footer', {}, el.sum, el.cancel, el.export));
+      h('footer', {}, el.sum, el.curate, el.cancel, el.export));
 
     const overlay = h('div', { class: 'overlay' }, el.card);
     UI.root.append(overlay);

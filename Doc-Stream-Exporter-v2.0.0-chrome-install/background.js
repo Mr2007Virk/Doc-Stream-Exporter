@@ -1,6 +1,7 @@
 /* Doc Stream Exporter - background service worker.
  * Handles account connections (Google, GitHub), uploads (Drive/Docs, GitHub),
- * multi-platform URL routing, dynamic content-script registration, and sender allowlists. */
+ * multi-platform URL routing, dynamic content-script registration, sender allowlists,
+ * and session-isolated optional AI link indexing. */
 /* global chrome, importScripts */
 if (typeof importScripts === 'function') {
   importScripts('shared.js', 'content/platforms.js');
@@ -336,6 +337,8 @@ const CONTENT_SCRIPT_FILES = [
   'shared.js',
   'content/platforms.js',
   'content/normalize.js',
+  'content/curate.js',
+  'content/importers.js',
   'content/scanner.js',
   'content/adapters.js',
   'content/archive.js',
@@ -584,6 +587,193 @@ async function openProjectLinkImport(rawUrl) {
   return routePlatformLink(rawUrl);
 }
 
+/* ---------------- Optional Session-Isolated Gemini AI Indexing ---------------- */
+const AI_SESSION_KEY = 'dsx_gemini_api_key_session_v1';
+const AI_PERSISTED_LOCAL_KEY = 'dsx_gemini_api_key_optin_local_v1';
+const GEMINI_AI_ORIGIN = 'https://generativelanguage.googleapis.com/*';
+const DEFAULT_GEMINI_MODEL = 'gemini-2.0-flash';
+
+function makeSwError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+function getSessionStore() {
+  if (!chrome || !chrome.storage || !chrome.storage.session) {
+    throw makeSwError('AI_SESSION_UNAVAILABLE', 'chrome.storage.session is unavailable in this environment.');
+  }
+  return chrome.storage.session;
+}
+
+async function ensureSessionTrustedOnly(sessionStore) {
+  if (typeof sessionStore.setAccessLevel === 'function') {
+    try {
+      await sessionStore.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+    } catch (_) {
+      // Default MV3 access level is already TRUSTED_CONTEXTS (inaccessible to content scripts).
+    }
+  }
+}
+
+function isTrustedExtensionPageSender(sender) {
+  if (!sender) return true;
+  if (chrome.runtime && chrome.runtime.id && sender.id && sender.id !== chrome.runtime.id) {
+    return false;
+  }
+  const senderUrl = String(sender.url || (sender.tab && sender.tab.url) || '');
+  if (!senderUrl) return !sender.tab;
+  return senderUrl.startsWith('chrome-extension://');
+}
+
+async function setAiSessionConfig(msg, sender) {
+  if (!isTrustedExtensionPageSender(sender)) {
+    throw makeSwError('AI_FORBIDDEN_SENDER', 'Gemini API keys can only be configured from trusted extension pages, never from content scripts.');
+  }
+  const sessionStore = getSessionStore();
+  await ensureSessionTrustedOnly(sessionStore);
+
+  const apiKey = typeof (msg && msg.apiKey) === 'string' ? msg.apiKey.trim() : '';
+  const enabled = Boolean(msg && msg.enabled && apiKey);
+  const model = String((msg && msg.model) || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+  const persistOptIn = Boolean(msg && msg.persistOptIn === true);
+
+  if (!apiKey) {
+    await sessionStore.remove(AI_SESSION_KEY);
+    if (chrome.storage && chrome.storage.local) {
+      await chrome.storage.local.remove(AI_PERSISTED_LOCAL_KEY);
+    }
+    return { ok: true, enabled: false, hasKey: false, persisted: false };
+  }
+
+  await sessionStore.set({
+    [AI_SESSION_KEY]: {
+      enabled,
+      apiKey,
+      model,
+      updatedAt: new Date().toISOString()
+    }
+  });
+
+  if (persistOptIn && chrome.storage && chrome.storage.local) {
+    await chrome.storage.local.set({
+      [AI_PERSISTED_LOCAL_KEY]: { enabled, apiKey, model, persistedOptIn: true }
+    });
+  } else if (chrome.storage && chrome.storage.local) {
+    await chrome.storage.local.remove(AI_PERSISTED_LOCAL_KEY);
+  }
+
+  return { ok: true, enabled, hasKey: true, model, persisted: persistOptIn };
+}
+
+async function getAiSessionStatus() {
+  if (!chrome || !chrome.storage || !chrome.storage.session) {
+    return { ok: true, enabled: false, hasKey: false, model: DEFAULT_GEMINI_MODEL };
+  }
+  const raw = await chrome.storage.session.get(AI_SESSION_KEY);
+  const cfg = raw && raw[AI_SESSION_KEY];
+  return {
+    ok: true,
+    enabled: Boolean(cfg && cfg.enabled && cfg.apiKey),
+    hasKey: Boolean(cfg && cfg.apiKey),
+    model: String((cfg && cfg.model) || DEFAULT_GEMINI_MODEL)
+  };
+}
+
+async function handleAiIndex(msg, sender) {
+  if (!isAllowedSender(sender)) {
+    throw makeSwError('UNAUTHORIZED_SENDER', 'Unauthorized message sender.');
+  }
+  if (!msg || msg.consentAcknowledged !== true) {
+    throw makeSwError('AI_CONSENT_REQUIRED', 'Explicit per-run consent is required before sending link metadata to Gemini.');
+  }
+
+  const sessionStore = getSessionStore();
+  const stored = await sessionStore.get(AI_SESSION_KEY);
+  const aiCfg = stored && stored[AI_SESSION_KEY];
+  if (!aiCfg || aiCfg.enabled !== true) {
+    throw makeSwError('AI_DISABLED', 'Optional AI link indexing is disabled.');
+  }
+  const apiKey = typeof aiCfg.apiKey === 'string' ? aiCfg.apiKey.trim() : '';
+  if (!apiKey) {
+    throw makeSwError('AI_KEY_MISSING', 'No Gemini API key is present in chrome.storage.session.');
+  }
+
+  if (chrome.permissions && typeof chrome.permissions.contains === 'function') {
+    const granted = await chrome.permissions.contains({ origins: [GEMINI_AI_ORIGIN] });
+    if (!granted) {
+      throw makeSwError('AI_PERMISSION_MISSING', 'Optional host permission for generativelanguage.googleapis.com has not been granted.');
+    }
+  }
+
+  const items = Array.isArray(msg.items) ? msg.items : [];
+  if (!items.length) {
+    return { requestId: msg.requestId || null, results: [] };
+  }
+
+  const sanitizedItems = items.slice(0, 100).map((it, idx) => ({
+    id: String((it && it.id) !== undefined ? it.id : ('item-' + (idx + 1))),
+    text: String((it && it.text) || '').slice(0, 500)
+  }));
+
+  const safeModel = String(aiCfg.model || DEFAULT_GEMINI_MODEL).replace(/[^A-Za-z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
+  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(safeModel) + ':generateContent';
+  if (!isAllowedFetchUrl(endpoint)) {
+    throw makeSwError('UNTRUSTED_AI_ENDPOINT', 'Refused outbound AI request to non-allowlisted endpoint.');
+  }
+
+  const promptText = [
+    'Classify each link item into a short category and 1-sentence summary.',
+    'Return ONLY a JSON array of objects with keys: "id", "category", "summary".',
+    JSON.stringify(sanitizedItems)
+  ].join('\n');
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: promptText }] }],
+      generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+    })
+  });
+
+  const bodyText = await res.text();
+  if (!res.ok) {
+    throw makeSwError('AI_HTTP_ERROR', 'Gemini API returned HTTP ' + res.status);
+  }
+
+  let parsedPayload = null;
+  try { parsedPayload = bodyText ? JSON.parse(bodyText) : null; } catch (_) { parsedPayload = null; }
+  const candidateText = parsedPayload &&
+    Array.isArray(parsedPayload.candidates) &&
+    parsedPayload.candidates[0] &&
+    parsedPayload.candidates[0].content &&
+    Array.isArray(parsedPayload.candidates[0].content.parts) &&
+    parsedPayload.candidates[0].content.parts[0] &&
+    parsedPayload.candidates[0].content.parts[0].text;
+
+  let results = [];
+  if (typeof candidateText === 'string' && candidateText.trim()) {
+    try {
+      const candidateJson = JSON.parse(candidateText.trim());
+      if (Array.isArray(candidateJson)) results = candidateJson;
+      else if (candidateJson && Array.isArray(candidateJson.results)) results = candidateJson.results;
+    } catch (_) {
+      results = [];
+    }
+  } else if (Array.isArray(parsedPayload && parsedPayload.results)) {
+    results = parsedPayload.results;
+  }
+
+  return {
+    requestId: msg.requestId || null,
+    results
+  };
+}
+
 if (chrome.action && chrome.action.onClicked) chrome.action.onClicked.addListener((tab) => {
   if (!tab || !tab.id) return;
   chrome.tabs.sendMessage(tab.id, { type: 'dsx:toggle-panel' }).catch(() => {
@@ -615,6 +805,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'dsx:register-platform': return registerPlatformContentScripts(msg);
       case 'dsx:route-link': return routePlatformLink(msg.url);
       case 'dsx:open-project-link': return openProjectLinkImport(msg.url);
+      case 'dsx:ai-status': return getAiSessionStatus();
+      case 'dsx:ai-set-session-key': return setAiSessionConfig(msg, sender);
+      case 'dsx:ai-index': return handleAiIndex(msg, sender);
       default: return { error: 'Unknown message' };
     }
   })().then(sendResponse, (e) => sendResponse({ error: e && e.message ? e.message : String(e) }));
@@ -626,6 +819,7 @@ if (typeof module !== 'undefined' && module.exports) {
     exportToDrive, exportToGithub, getAccounts, saveAccounts, listAccounts, googleToken,
     supportedPlatformForUrl, normalizeProjectShareUrl, listEligibleTabs, activateTabs,
     openProjectLinkImport, routePlatformLink, registerPlatformContentScripts,
-    isAllowedSender, isAllowedFetchUrl, CONTENT_SCRIPT_FILES
+    isAllowedSender, isAllowedFetchUrl, CONTENT_SCRIPT_FILES, DOC_LIMIT,
+    handleAiIndex, setAiSessionConfig, getAiSessionStatus, AI_SESSION_KEY
   };
 }

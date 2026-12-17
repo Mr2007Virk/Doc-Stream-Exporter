@@ -300,6 +300,28 @@
           )
         }, null, 2)
       });
+      if (DSX.curate && typeof DSX.curate.toRecords === 'function') {
+        const allBundles = DSX.curate.bundle(records).map((b) => Object.assign({}, b, {
+          disposition: keepSet.has(b.conversationUrl) ? (b.disposition || 'include') : 'exclude'
+        }));
+        const allLinks = DSX.curate.extractLinks(records).map((l) => {
+          const anyKept = (l.sources || []).some((src) => keepSet.has(src.conversationUrl));
+          return Object.assign({}, l, { disposition: anyKept ? (l.disposition || 'include') : 'exclude' });
+        });
+        const curatedSet = DSX.curate.toRecords(allBundles, allLinks, records, { createdAt: state.completedAt || new Date().toISOString() });
+        entries.push({ name: 'curation-manifest.json', data: JSON.stringify(curatedSet.manifest, null, 2) });
+        if ((curatedSet.archive.bundles && curatedSet.archive.bundles.length) || (curatedSet.archive.links && curatedSet.archive.links.length)) {
+          entries.push({
+            name: 'archive/curated-archive.json',
+            data: JSON.stringify({
+              schema: 'dsx.curated-archive/1',
+              automaticDeletion: false,
+              bundles: curatedSet.archive.bundles,
+              links: curatedSet.archive.links
+            }, null, 2)
+          });
+        }
+      }
       const combined = [];
       for (const record of includedRecords) {
         const prefix = String(record.exportOrder).padStart(3, '0');
@@ -490,6 +512,7 @@
     let stopInfo = null;
     try {
       const result = await DSX.project.runApi(state, adapter, {
+        autoFinish: false,
         shouldStop: () => projectCancelRequested,
         onStop: (info) => { stopInfo = info; },
         onProgress: (info) => {
@@ -511,6 +534,13 @@
         await refreshCollectionButtons();
         showPauseNotice(result);
         return;
+      }
+      if (result.status === 'running' && result.index >= result.conversations.length) {
+        if (result.phase !== undefined && typeof DSX.project.setPhase === 'function') {
+          await DSX.project.setPhase(result, 'curating');
+          await DSX.project.setPhase(result, 'exporting');
+        }
+        await DSX.project.finish(result);
       }
       await refreshCollectionButtons();
       if (result.status === 'complete') await exportProject(result);
@@ -540,6 +570,10 @@
     try {
       const current = DSX.project.current(state);
       if (!current) {
+        if (state.phase !== undefined && typeof DSX.project.setPhase === 'function') {
+          await DSX.project.setPhase(state, 'curating');
+          await DSX.project.setPhase(state, 'exporting');
+        }
         await DSX.project.finish(state);
         await exportProject(state);
         refreshCollectionButtons();
@@ -839,8 +873,13 @@
     const stored = await chrome.storage.local.get('dsx_pending_project_import');
     const pending = stored && stored.dsx_pending_project_import;
     if (!pending || !pending.url) return;
+    let safePendingUrl = pending.url;
+    if (typeof DSX.project.parseProjectLink === 'function') {
+      try { safePendingUrl = DSX.project.parseProjectLink(pending.url); }
+      catch (_) { await chrome.storage.local.remove('dsx_pending_project_import'); return; }
+    }
     const hereClean = location.origin + location.pathname.replace(/\/+$/, '') + (location.search || '');
-    if (hereClean !== pending.url && !location.href.startsWith(pending.url)) return;
+    if (hereClean !== safePendingUrl && !location.href.startsWith(safePendingUrl)) return;
     await chrome.storage.local.remove('dsx_pending_project_import');
     if (DSX.ui && DSX.ui.showPanel) DSX.ui.showPanel();
     const discovered = await DSX.project.discoverProjectPage({ waitMs: 10000 });
