@@ -70,6 +70,7 @@
   .ok { color: #7fd6a2; margin: 8px 0; }
   a.link { color: #7db8ff; display: inline-block; margin: 2px 10px 2px 0; }
   .warn { color: #f0c36b; font-size: 12px; margin: 6px 0; }
+  .dup-badge { color: #f0c36b; font-size: 11px; white-space: normal; }
   `;
 
   function h(tag, props) {
@@ -182,6 +183,33 @@
     if (UI.resumeButton) UI.resumeButton.disabled = !enabled;
   };
 
+  /* ---------- structured pause state ---------- */
+  // Accepts a CollectionState (uses .pause / .pauseReason) or a bare pause object { code, retryAfterMs, message }.
+  UI.describePause = function (input) {
+    const pause = (input && input.pause) || (input && input.code ? input : null) || {};
+    const code = pause.code || (input && input.pauseReason ? 'PARTIAL' : '');
+    const detail = String(pause.message || (input && input.pauseReason) || '').trim();
+    let guidance;
+    if (code === 'AUTH') guidance = 'Sign in again in this browser, then press “Resume paused collection”. Nothing was skipped.';
+    else if (code === 'ORG_FORBIDDEN') guidance = 'This account was refused access to the workspace (HTTP 403). Check your workspace access or switch workspace, then press “Resume paused collection”.';
+    else if (code === 'RATE_LIMIT') {
+      const ms = (pause.retryAfterMs !== null && pause.retryAfterMs !== undefined && pause.retryAfterMs !== '') ? Number(pause.retryAfterMs) : NaN;
+      guidance = Number.isFinite(ms) && ms >= 0
+        ? 'Rate limited (HTTP 429). Wait about ' + Math.max(1, Math.ceil(ms / 1000)) + ' s (the server’s Retry-After), then press “Resume paused collection”.'
+        : 'Rate limited (HTTP 429). Wait a few minutes, then press “Resume paused collection”.';
+    } else if (code === 'NETWORK') guidance = 'A network or server problem interrupted the queue. Check your connection, then press “Resume paused collection”.';
+    else if (code === 'STORAGE') guidance = 'Browser storage failed while saving. Nothing was skipped; free up space or reload, then press “Resume paused collection”.';
+    else if (code === 'USER') guidance = 'Paused by you. Press “Resume paused collection” when ready.';
+    else guidance = 'Collection paused. Review the conversation, then press “Resume paused collection”.';
+    return '[' + (code || 'PAUSED') + '] ' + guidance + (detail ? ' ' + detail : '');
+  };
+
+  UI.showPauseNotice = function (input) {
+    const text = UI.describePause(input);
+    UI.toast(text, 15000);
+    return text;
+  };
+
 
   /* ---------- project conversation selection and manual order ---------- */
   UI.projectLinkDialog = function (onSubmit, onInspectCurrent) {
@@ -191,6 +219,7 @@
       h('header', {}, h('h2', { text: 'Import ChatGPT Project / Share Link' }), h('button', { class: 'x', text: '×', onclick: close })),
       h('div', { class: 'scroll' },
         h('p', { class: 'hint', text: 'Paste a ChatGPT Project link or share URL. Only conversations and files accessible to your signed-in browser session will be listed; inaccessible items are reported explicitly.' }),
+        h('p', { class: 'hint', text: 'Claude, Gemini, and Gemini Enterprise links are accepted too.' }),
         h('div', { class: 'field' }, h('span', { text: 'Project or Share URL' }), input)
       ),
       h('footer', {},
@@ -222,6 +251,28 @@
 
     const count = () => { footerCount.textContent = ordered.length + ' conversations selected'; };
 
+    // Duplicate conversation IDs (e.g. /chat/{id} and /share/{id}) are flagged, never removed or unticked.
+    const dupFlags = new Map();
+    const normUrlKey = (raw) => {
+      try { const u = new URL(String(raw || '')); return u.origin + (u.pathname.replace(/\/+$/, '') || '/'); }
+      catch (_) { return String(raw || ''); }
+    };
+    try {
+      const everything = sections.flatMap((section) => section.conversations || []);
+      const flagged = DSX.project && typeof DSX.project.flagDuplicateConversationIds === 'function'
+        ? DSX.project.flagDuplicateConversationIds(everything) : [];
+      flagged.forEach((copy) => {
+        if (copy && copy.duplicateWarning) {
+          const info = { duplicateWarning: copy.duplicateWarning, duplicateOf: copy.duplicateOf };
+          dupFlags.set(copy.url, info);
+          dupFlags.set(normUrlKey(copy.url), info);
+        }
+      });
+    } catch (_) { /* flags are advisory */ }
+    const flagsFor = (item) => (item && item.duplicateWarning
+      ? { duplicateWarning: item.duplicateWarning, duplicateOf: item.duplicateOf }
+      : (item ? (dupFlags.get(item.url) || dupFlags.get(normUrlKey(item.url)) || null) : null));
+
     const renderOrder = () => {
       orderList.replaceChildren();
       ordered.forEach((url, index) => {
@@ -234,7 +285,7 @@
             renderOrder();
           } }),
           h('button', { class: 'btn small', text: '↓', disabled: index === ordered.length - 1, onclick: () => {
-            [ordered[index + 1], ordered[index]] = [ordered[index + 1], ordered[index]];
+            [ordered[index + 1], ordered[index]] = [ordered[index], ordered[index + 1]];
             renderOrder();
           } })));
       });
@@ -242,7 +293,7 @@
     };
 
     const addConversation = (item, checked) => {
-      if (checked && !selected.has(item.url)) { selected.set(item.url, Object.assign({}, item)); ordered.push(item.url); }
+      if (checked && !selected.has(item.url)) { selected.set(item.url, Object.assign({}, item, flagsFor(item) || {})); ordered.push(item.url); }
       if (!checked && selected.has(item.url)) { selected.delete(item.url); ordered.splice(ordered.indexOf(item.url), 1); }
       count();
       renderOrder();
@@ -309,8 +360,10 @@
         check.addEventListener('change', () => addConversation(item, check.checked));
         const projBadge = (!activeFolderFilter && item.projectTitle) ? ('[' + item.projectTitle + '] ') : '';
         const dateBadge = item.createdAt ? ('Created: ' + String(item.createdAt).slice(0, 10)) : (selected.has(item.url) ? 'Selected' : '');
+        const dup = flagsFor(item);
         conversationList.append(h('div', { class: 'item' },
           h('label', { class: 't' }, check, ' ', projBadge + item.title),
+          dup ? h('span', { class: 'dup-badge', title: dup.duplicateWarning, text: '⚠ Duplicate ID — you decide which URL to keep' }) : null,
           h('span', { class: 'm', text: dateBadge })));
       });
 
@@ -348,6 +401,11 @@
       ? h('div', { class: 'warn', text: 'Access Discovery: ' + accessReport.accessibleProjectPageConversationCount + ' project-page chat(s), ' + accessReport.accessibleSidebarConversationCount + ' sidebar chat(s), ' + accessReport.visibleProjectFileCount + ' downloadable file(s). ' + accessReport.warnings[0] })
       : null;
 
+    const dupCount = new Set(Array.from(dupFlags.keys()).map(normUrlKey)).size;
+    const dupBanner = dupCount
+      ? h('div', { class: 'warn', text: dupCount + ' listed URL(s) share a conversation ID with another URL (for example /chat/ and /share/). Nothing is unticked or removed; choose which URL(s) to export.' })
+      : null;
+
     const startButton = h('button', { class: 'btn primary', text: 'Start collection', onclick: () => {
       const conversations = ordered.map((url, index) => Object.assign({}, selected.get(url), { exportOrder: index + 1 }));
       if (!conversations.length) { UI.toast('Select at least one conversation.', 3000); return; }
@@ -363,6 +421,7 @@
     body.append(
       h('p', { class: 'hint', text: 'Pick a section (or filter by Project folder), tick conversations, and arrange your exact export order.' }),
       reportBanner,
+      dupBanner,
       sectionList,
       h('div', { class: 'section-actions bar' }),
       h('h3', { text: 'Conversations in selected section' }),
@@ -486,6 +545,8 @@
     const msg = h('div', { class: 'hint', text: 'Starting…' });
     let cancelling = false;
     let cancelButton = null;
+    let ticker = null;
+    const stopTicker = () => { if (ticker) { clearInterval(ticker); ticker = null; } };
     const parts = [
       h('header', {}, h('h2', { text: title })),
       h('div', { class: 'scroll' }, h('div', { class: 'progress' }, fill), msg)
@@ -495,6 +556,7 @@
         class: 'btn', text: 'Cancel collection',
         onclick: async () => {
           if (cancelling) return;
+          stopTicker();
           cancelling = true;
           cancelButton.disabled = true;
           cancelButton.textContent = 'Cancelling…';
@@ -516,10 +578,24 @@
     UI.root.append(overlay);
     return {
       update(pct, text) {
+        stopTicker();
         if (pct != null) fill.style.width = pct + '%';
         if (text && !cancelling) msg.textContent = text;
       },
-      close() { overlay.remove(); }
+      // Live Retry-After / backoff countdown; the next update(), Cancel, or close() stops it.
+      countdown(ms, text) {
+        stopTicker();
+        const until = Date.now() + Math.max(0, Number(ms) || 0);
+        const tick = () => {
+          const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+          if (!cancelling) msg.textContent = String(text || 'Waiting') + ' (' + left + ' s)';
+          if (left <= 0) stopTicker();
+        };
+        tick();
+        ticker = setInterval(tick, 1000);
+        if (ticker && typeof ticker.unref === 'function') ticker.unref();
+      },
+      close() { stopTicker(); overlay.remove(); }
     };
   };
 

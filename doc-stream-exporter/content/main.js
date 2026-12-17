@@ -1,4 +1,4 @@
-/* Bootstrap: single-conversation export and visible-page project collection. */
+/* Bootstrap: single-conversation export and visible-page / single-tab API project collection. */
 (function (g) {
   'use strict';
   const DSX = g.DSX;
@@ -176,6 +176,49 @@
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
+  const PLATFORM_LABELS = { chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', 'gemini-enterprise': 'Gemini Enterprise' };
+
+  function platformIdsFor(state, records) {
+    const ids = new Set();
+    if (state.platform && state.platform !== 'import') ids.add(state.platform);
+    records.forEach((r) => {
+      const id = r.platform || (r.source && r.source.platform);
+      if (id) ids.add(id);
+    });
+    if (!ids.size && DSX.platforms && typeof DSX.platforms.classify === 'function') {
+      state.conversations.forEach((c) => {
+        const classified = DSX.platforms.classify(c.url);
+        if (classified) ids.add(classified.platform);
+      });
+    }
+    return Array.from(ids);
+  }
+
+  function archiveTitle(ids) {
+    if (ids.length === 1) return (PLATFORM_LABELS[ids[0]] || ids[0]) + ' project archive';
+    if (ids.length > 1) return 'Multi-platform project archive';
+    return 'ChatGPT / Gemini project archive';
+  }
+
+  function captureClass(record) {
+    const method = record.capture && record.capture.method;
+    if (method === 'session_conversation_tree') return 'session_conversation_tree';
+    if (method === 'api') return 'api';
+    return 'dom';
+  }
+
+  function describeCaptureMethod(records) {
+    const classes = new Set(records.map(captureClass));
+    const only = classes.size === 1 ? Array.from(classes)[0] : null;
+    if (only === 'session_conversation_tree') return 'Zero-cost browser-session conversation tree (active chain + alternate branches); only content and files accessible to the signed-in session were captured.';
+    if (only === 'api') return 'Claude browser-session API conversation tree (organizations + tree JSON, one tab, paced requests); only content and files accessible to the signed-in session were captured.';
+    if (only === 'dom' || !classes.size) return 'Rendered page scanning (including open Shadow-DOM); only content and files accessible in the browser were captured.';
+    if (classes.size === 2 && classes.has('session_conversation_tree') && classes.has('dom')) {
+      return 'Hybrid zero-cost browser-session conversation tree + rendered-DOM scanning; only content and files accessible in the browser were captured.';
+    }
+    return 'Hybrid capture (' + Array.from(classes).sort().join(' + ') + '); only content and files accessible in the browser were captured.';
+  }
+
   async function exportProject(state) {
     const completed = state.conversations.filter((c) => c.status === 'complete');
     const records = await DSX.project.getRecords(completed.map((c) => c.url), state.collectionId);
@@ -211,17 +254,16 @@
       const excludedRecords = records.filter((r) => !keepSet.has(r.url));
       const entries = [];
       const manifest = {
-        schemaVersion: 1, title: 'ChatGPT / Gemini project archive',
+        schemaVersion: 1, title: archiveTitle(platformIdsFor(state, records)),
+        platforms: platformIdsFor(state, records),
+        mode: state.mode || 'dom',
         createdAt: state.startedAt, completedAt: state.completedAt,
         automaticDeletion: false,
         exportOrder: state.conversations.map((c) => ({ order: c.exportOrder, title: c.title, url: c.url, status: c.status, includedInProjectZip: keepSet.has(c.url), error: c.error || null })),
         excludedLowPriorityConversations: excludedRecords.map((r) => ({ exportOrder: r.exportOrder, url: r.url, title: r.title, personalKnowledgePreserved: true })),
         failedConversations: state.conversations.filter((c) => c.status === 'failed').map((c) => ({ url: c.url, title: c.title, error: c.error || null })),
-        captureMethod: records.some((r) => r.capture && r.capture.method === 'session_conversation_tree')
-          ? (records.every((r) => r.capture && r.capture.method === 'session_conversation_tree')
-            ? 'Zero-cost browser-session conversation tree (active chain + alternate branches); only content and files accessible to the signed-in session were captured.'
-            : 'Hybrid zero-cost browser-session conversation tree + rendered-DOM scanning; only content and files accessible in the browser were captured.')
-          : 'Rendered page scanning; only content and files accessible in the browser were captured.',
+        captureMethod: describeCaptureMethod(records),
+        captureMethodCounts: records.reduce((counts, r) => { const k = captureClass(r); counts[k] = (counts[k] || 0) + 1; return counts; }, {}),
         captureCompleteness: {
           completedConversationCount: completed.length,
           includedConversationCount: includedRecords.length,
@@ -271,7 +313,7 @@
         const text = baseText + appendix;
         combined.push(text);
         entries.push({ name: folder + '/conversation.txt', data: text });
-        entries.push({ name: folder + '/conversation.json', data: JSON.stringify({
+        const conversationJson = {
           title: record.title, sourceUrl: record.url, exportOrder: record.exportOrder,
           capturedAt: record.capturedAt, segments: record.segments, capture: record.capture,
           attachments: (record.attachments || []).map((a) => ({
@@ -279,7 +321,13 @@
             error: a.error || null, messageId: a.messageId || null, messageIds: a.messageIds || [],
             messageRef: a.messageRef || null, messageRefs: a.messageRefs || [], filePath: a.filePath || null
           }))
-        }, null, 2) });
+        };
+        // Additive dsx.normalized/1 fields; v2.0.5 consumers keep reading the legacy keys above.
+        if (record.schema !== undefined) conversationJson.schema = record.schema;
+        if (record.source !== undefined) conversationJson.source = record.source;
+        if (record.messages !== undefined) conversationJson.messages = record.messages;
+        if (record.artifacts !== undefined) conversationJson.artifacts = record.artifacts;
+        entries.push({ name: folder + '/conversation.json', data: JSON.stringify(conversationJson, null, 2) });
         (record.attachments || []).forEach((attachment) => {
           if (attachment.data && attachment.filePath) entries.push({ name: folder + '/' + attachment.filePath, data: attachment.data });
         });
@@ -308,20 +356,33 @@
     );
   }
 
+  // Same-origin, classified conversation/share URL. API-mode Claude chats are fetched from the
+  // current claude.ai tab, so this check never causes a per-item navigation by itself.
   function safeConversationUrl(item) {
     try {
       const url = new URL(item.url);
-      if (url.protocol !== 'https:' || url.origin !== location.origin) return false;
+      if (url.protocol !== 'https:' || url.username || url.password || url.port || url.origin !== location.origin) return false;
       if (DSX.platforms && typeof DSX.platforms.classify === 'function') {
         const classified = DSX.platforms.classify(item.url);
-        if (classified && (classified.kind === 'conversation' || classified.kind === 'share')) {
-          return true;
-        }
+        return !!(classified && (classified.kind === 'conversation' || classified.kind === 'share'));
       }
       return /chatgpt\.com$|chat\.openai\.com$/.test(url.hostname)
         ? /^(?:\/g\/g-p-[^/]+)?\/c\/[^/]+\/?$/i.test(url.pathname)
         : (/gemini\.google\.com$/.test(url.hostname) && /^\/(?:u\/\d+\/)?app\/[^/]+(?:\/.*)?$/.test(url.pathname));
     } catch (_) { return false; }
+  }
+
+  function classifyItem(item) {
+    return DSX.platforms && typeof DSX.platforms.classify === 'function' ? DSX.platforms.classify(item && item.url) : null;
+  }
+
+  function isClaudePrivateChat(item) {
+    const c = classifyItem(item);
+    return !!(c && c.platform === 'claude' && c.kind === 'conversation');
+  }
+
+  function onClaudeOrigin() {
+    return !!(g.location && g.location.origin === 'https://claude.ai');
   }
 
   async function waitForConversationReady(timeoutMs) {
@@ -358,9 +419,22 @@
     throw new Error('Conversation content did not become ready before the 20-second limit.');
   }
 
+  function showPauseNotice(state, fallbackText) {
+    if (DSX.ui && typeof DSX.ui.showPauseNotice === 'function') DSX.ui.showPauseNotice(state);
+    else DSX.ui.toast(fallbackText || (state && state.pauseReason) || 'Collection paused.', 12000);
+  }
+
+  function announceDuplicates(items) {
+    const flagged = (items || []).filter((item) => item && item.duplicateWarning);
+    if (flagged.length) {
+      DSX.ui.toast(flagged.length + ' selected link(s) share a conversation ID with another URL (for example /chat/ and /share/). Nothing was removed; review them and keep only the URLs you want.', 9000);
+    }
+    return flagged.length;
+  }
+
   async function pauseAfterRecoveryFailure(state, reason) {
     try {
-      if (state && state.status === 'running') await DSX.project.pause(state, reason);
+      if (state && state.status === 'running') await DSX.project.pause(state, reason, { code: 'STORAGE' });
       DSX.ui.setResumeEnabled(true);
       refreshCollectionButtons();
       DSX.ui.toast(reason + ' The collection is durably paused; retry only after the storage problem is resolved.', 10000);
@@ -396,10 +470,70 @@
     }
   }
 
+  // Single-tab API queue (Claude /chat/ only). No navigation, concurrency 1.
+  // P.runApi resolves to the state: 'paused' -> durable pause notice; 'complete' -> export;
+  // 'running' with onStop fired -> Cancel (or another tab) stopped it without touching stored state.
+  async function runApiCollection(state) {
+    if (!onClaudeOrigin()) return; // The claude.ai tab owns the API run; other tabs stay idle.
+    let adapter = DSX.adapters && DSX.adapters.claude;
+    if (!adapter || typeof adapter.fetchConversation !== 'function') {
+      await Promise.resolve();
+      adapter = DSX.adapters && DSX.adapters.claude;
+    }
+    if (!adapter || typeof adapter.fetchConversation !== 'function') {
+      DSX.ui.toast('The Claude adapter is not available in this tab, so the API collection was not started.', 8000);
+      return;
+    }
+    projectRunning = true;
+    projectCancelRequested = false;
+    const progress = DSX.ui.progress('Collecting Claude conversations…', { onCancel: cancelCollection });
+    let stopInfo = null;
+    try {
+      const result = await DSX.project.runApi(state, adapter, {
+        shouldStop: () => projectCancelRequested,
+        onStop: (info) => { stopInfo = info; },
+        onProgress: (info) => {
+          const pct = info.total ? Math.round((info.index / info.total) * 100) : null;
+          const label = info.current ? ('Conversation ' + (info.index + 1) + ' of ' + info.total + ': ' + info.current.title + ' — ') : '';
+          if (info.retryAfterMs && typeof progress.countdown === 'function') progress.countdown(info.retryAfterMs, label + info.message);
+          else progress.update(pct, label + (info.message || ''));
+        }
+      });
+      progress.close();
+      projectRunning = false;
+      if (stopInfo) {
+        DSX.ui.toast('Collection stopped. This collection was cancelled or changed in another tab, so nothing further was saved.', 8000);
+        await refreshCollectionButtons();
+        return;
+      }
+      if (result.status === 'paused') {
+        DSX.ui.setResumeEnabled(true);
+        await refreshCollectionButtons();
+        showPauseNotice(result);
+        return;
+      }
+      await refreshCollectionButtons();
+      if (result.status === 'complete') await exportProject(result);
+    } catch (error) {
+      progress.close();
+      projectRunning = false;
+      DSX.ui.toast('Claude collection stopped: ' + (error.message || String(error)) + (error.code === 'STORAGE' ? ' A durable pause could not be saved; resolve the storage problem and reload before resuming.' : ''), 10000);
+      await refreshCollectionButtons();
+    }
+  }
+
   async function continueProjectCollection() {
     if (projectRunning || !g.chrome || !chrome.storage || !chrome.storage.local) return;
     const state = await DSX.project.getState();
     if (!state || state.status !== 'running') return;
+    if (Number.isFinite(state.version) && state.version > 2) {
+      DSX.ui.toast('This collection was created by a newer version of the extension. Update the extension to continue it.', 9000);
+      return;
+    }
+    if (state.mode === 'api') {
+      await runApiCollection(state);
+      return;
+    }
     projectRunning = true;
     projectCancelRequested = false;
     let activeProgress = null;
@@ -410,6 +544,16 @@
         await exportProject(state);
         refreshCollectionButtons();
         projectRunning = false;
+        return;
+      }
+      if (isClaudePrivateChat(current)) {
+        // Defensive: a Claude /chat/ is never DOM-scraped. Only an API-mode collection may touch it.
+        const reason = 'This collection holds a Claude /chat/ conversation but is not in API mode; page scraping is disabled for it. Cancel the collection and start a new one on claude.ai.';
+        await DSX.project.pause(state, reason, { code: 'PARTIAL' });
+        projectRunning = false;
+        DSX.ui.setResumeEnabled(true);
+        refreshCollectionButtons();
+        showPauseNotice(state, reason);
         return;
       }
       if (!safeConversationUrl(current)) {
@@ -437,6 +581,7 @@
       const here = new URL(location.href);
       const target = new URL(current.url);
       if (here.origin + here.pathname !== target.origin + target.pathname) {
+        projectRunning = false;
         location.assign(current.url);
         return;
       }
@@ -454,7 +599,7 @@
       if (!scan.capture || scan.capture.complete !== true) {
         const reason = 'Collection paused at "' + current.title + '" because the scanner could not confirm that the entire conversation was reached. ' +
           ((scan.capture && scan.capture.warnings) || []).join(' ');
-        await DSX.project.pause(state, reason);
+        await DSX.project.pause(state, reason, { code: 'PARTIAL' });
         progress.close();
         projectRunning = false;
         DSX.ui.setResumeEnabled(true);
@@ -483,11 +628,24 @@
       }
       if (scan.createdAt && !current.createdAt) current.createdAt = scan.createdAt;
       const authoritativeTitle = (scan.title && String(scan.title).trim()) || current.title;
-      await DSX.project.completeCurrent(state, {
+      const domRecord = {
         title: authoritativeTitle,
         capturedAt: new Date().toISOString(), createdAt: scan.createdAt || current.createdAt || null,
         segments: scan.segments, attachments, capture: scan.capture
-      });
+      };
+      if (scan.schema) {
+        domRecord.schema = scan.schema;
+        if (scan.source) {
+          domRecord.source = scan.source;
+          if (scan.source.platform) domRecord.platform = scan.source.platform;
+          if (scan.source.kind) domRecord.sourceKind = scan.source.kind;
+          if (scan.source.orgId) domRecord.orgId = scan.source.orgId;
+        }
+        if (Array.isArray(scan.messages)) domRecord.messages = scan.messages;
+        if (Array.isArray(scan.artifacts)) domRecord.artifacts = scan.artifacts;
+        if (scan.updatedAt) domRecord.updatedAt = scan.updatedAt;
+      }
+      await DSX.project.completeCurrent(state, domRecord);
       progress.close();
       projectRunning = false;
       await continueProjectCollection();
@@ -512,6 +670,18 @@
       let latest;
       try {
         latest = await DSX.project.getState();
+        const code = error && error.code;
+        if (latest && latest.status === 'running' && (code === 'AUTH' || code === 'ORG_FORBIDDEN' || code === 'RATE_LIMIT')) {
+          // Sign-in loss, workspace forbidden, or rate limit: pause on the same conversation. Never fail/skip it.
+          const retryAfterMs = (error.retryAfterMs !== null && error.retryAfterMs !== undefined && Number.isFinite(error.retryAfterMs) && error.retryAfterMs >= 0)
+            ? error.retryAfterMs
+            : null;
+          await DSX.project.pause(latest, error.message || String(error), { code, retryAfterMs });
+          DSX.ui.setResumeEnabled(true);
+          refreshCollectionButtons();
+          showPauseNotice(latest, error.message);
+          return;
+        }
         if (latest && latest.status === 'running') {
           const pending = DSX.project.current(latest);
           // If IndexedDB committed but the queue-state write failed, do not mark
@@ -553,14 +723,35 @@
     }).catch((error) => DSX.ui.toast('Could not read collection state: ' + error.message, 7000));
   }
 
+  // Claude /chat/ selections run through the private API in THIS tab (mode 'api'). Everything else
+  // keeps the navigation + DOM flow. Mixed /chat/ + /share/ selections are refused up front: /chat/
+  // must never be DOM-scraped and /share/ must never use the private API, and nothing is dropped silently.
+  function planCollection(items) {
+    const classes = items.map(classifyItem);
+    const claudeChats = items.filter((item, i) => classes[i] && classes[i].platform === 'claude' && classes[i].kind === 'conversation');
+    const platforms = new Set(classes.filter(Boolean).map((c) => c.platform));
+    const platform = platforms.size === 1 ? Array.from(platforms)[0] : (platforms.size > 1 ? 'import' : undefined);
+    if (claudeChats.length && claudeChats.length !== items.length) {
+      throw new Error('This selection mixes Claude /chat/ conversations (private API) with /share/ or other pages (page capture). They cannot run in one collection and nothing was dropped. Start Claude /chat/ conversations and /share/ links as separate collections.');
+    }
+    return { platform, mode: claudeChats.length ? 'api' : 'dom' };
+  }
+
   async function startProjectCollection(selection) {
     try {
       if (!selection || !Array.isArray(selection.conversations) || !selection.conversations.length) throw new Error('No conversations were selected.');
       const invalid = selection.conversations.filter((item) => !safeConversationUrl(item));
       if (invalid.length) throw new Error(invalid.length + ' selected conversation link(s) are unsupported or outside this site. Remove them and retry.');
-      const state = await DSX.project.begin(selection);
+      const plan = planCollection(selection.conversations);
+      if (plan.mode === 'api' && !onClaudeOrigin()) throw new Error('Claude API collections run from a claude.ai tab. Open claude.ai and start again.');
+      const state = await DSX.project.begin(Object.assign({}, selection, { platform: plan.platform, mode: plan.mode }));
+      announceDuplicates(state.conversations);
       const first = DSX.project.current(state);
       if (!first) throw new Error('No conversations were selected.');
+      if (state.mode === 'api') {
+        await continueProjectCollection();
+        return;
+      }
       location.assign(first.url);
     } catch (error) {
       DSX.ui.toast('Could not start collection: ' + error.message, 7000);
@@ -578,6 +769,7 @@
     project: async () => {
       const groups = await DSX.project.discoverSections();
       if (!groups.length) { DSX.ui.toast('No conversation links found in the sidebar. Open or expand a sidebar section and retry.', 6500); return; }
+      announceDuplicates(groups.flatMap((gItem) => gItem.conversations || []));
       DSX.ui.projectPicker(groups, startProjectCollection, (folder) => DSX.project.openFolder(folder));
     },
     projectLink: () => {
@@ -588,6 +780,7 @@
             DSX.ui.toast((discovered.accessReport.warnings && discovered.accessReport.warnings[0]) || 'No accessible conversations found on this Project view.', 7500);
             return;
           }
+          announceDuplicates(discovered.sections.flatMap((sec) => sec.conversations || []));
           DSX.ui.projectPicker(discovered.sections, startProjectCollection, (folder) => DSX.project.openFolder(folder), discovered.accessReport);
         } catch (err) { DSX.ui.toast('Project inspection failed: ' + err.message, 7000); }
       };
@@ -597,6 +790,12 @@
           const hereClean = location.origin + location.pathname.replace(/\/+$/, '') + location.search;
           if (hereClean === targetUrl) {
             await inspectCurrentProject();
+            return;
+          }
+          const targetOrigin = new URL(targetUrl).origin;
+          if (targetOrigin !== location.origin && DSX.rpc) {
+            await DSX.rpc({ type: 'dsx:route-link', url: targetUrl });
+            DSX.ui.toast('Opened link in a new tab for discovery.', 4500);
             return;
           }
           if (g.chrome && chrome.storage && chrome.storage.local) {
@@ -613,7 +812,9 @@
         await DSX.project.resume(state);
         DSX.ui.setResumeEnabled(false);
         refreshCollectionButtons();
-        DSX.ui.toast('Resuming the paused collection from the same conversation. The scanner will check completeness again.', 5000);
+        DSX.ui.toast(state.mode === 'api'
+          ? 'Resuming the Claude API queue from the paused conversation.'
+          : 'Resuming the paused collection from the same conversation. The scanner will check completeness again.', 5000);
         await continueProjectCollection();
       } catch (error) { DSX.ui.toast('Could not resume collection: ' + error.message, 7000); }
     },
@@ -647,6 +848,7 @@
       DSX.ui.toast((discovered.accessReport.warnings && discovered.accessReport.warnings[0]) || 'No accessible project conversations found.', 8000);
       return;
     }
+    announceDuplicates(discovered.sections.flatMap((sec) => sec.conversations || []));
     DSX.ui.projectPicker(discovered.sections, startProjectCollection, (folder) => DSX.project.openFolder(folder), discovered.accessReport);
   }
 
