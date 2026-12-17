@@ -20,7 +20,7 @@
     label.tab { display: flex; gap: 7px; align-items: center; padding: 5px 6px; background: #161a22; border: 1px solid #2a3242; border-radius: 6px; cursor: pointer; }
     label.tab span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
     label.tab small { color: #8b96a9; font-size: 11px; }
-    input[type="text"] { width: 100%; background: #12151b; color: #e8ecf2; border: 1px solid #343c4a; border-radius: 6px; padding: 6px 8px; font-size: 12px; margin-bottom: 6px; }
+    input[type="text"], input[type="password"] { width: 100%; background: #12151b; color: #e8ecf2; border: 1px solid #343c4a; border-radius: 6px; padding: 6px 8px; font-size: 12px; margin-bottom: 6px; }
     .status { min-height: 16px; font-size: 12px; color: #7fd6a2; margin-top: 6px; line-height: 1.35; }
     .status.err { color: #ff8e8e; }
   </style>
@@ -52,6 +52,16 @@
     <div class="row">
       <button id="btn-import-link" class="btn primary">Open &amp; inspect accessible items</button>
       <button id="btn-settings" class="btn" style="margin-left:auto;">Settings</button>
+    </div>
+  </div>
+
+
+  <h2>Optional Session AI Link Indexing</h2>
+  <div class="card">
+    <div class="sub" style="margin-bottom:6px;">Session-only Gemini key (stored in chrome.storage.session; cleared when browser closes).</div>
+    <input id="ai-session-key" type="password" autocomplete="off" placeholder="Gemini API key (session only)">
+    <div class="row">
+      <button id="btn-enable-ai" type="button" class="btn primary">Enable AI</button>
     </div>
   </div>
 

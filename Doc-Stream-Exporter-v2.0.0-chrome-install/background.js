@@ -385,7 +385,7 @@ function isAllowedSender(sender) {
     return false;
   }
   const senderUrl = sender.url || (sender.tab && sender.tab.url) || '';
-  if (!senderUrl) return true;
+  if (!senderUrl) return !sender.tab;
   if (String(senderUrl).startsWith('chrome-extension://')) return true;
   return supportedPlatformForUrl(senderUrl) !== null;
 }
@@ -538,6 +538,11 @@ async function activateTabs(tabIds, mode) {
   for (const rawId of tabIds) {
     const tabId = Number(rawId);
     if (!Number.isInteger(tabId)) continue;
+    if (chrome.tabs && typeof chrome.tabs.get === 'function') {
+      let tabInfo = null;
+      try { tabInfo = await chrome.tabs.get(tabId); } catch (_) { tabInfo = null; }
+      if (!tabInfo || !supportedPlatformForUrl(tabInfo.url || '')) continue;
+    }
     try {
       await chrome.tabs.sendMessage(tabId, { type: msgType });
       activatedCount++;
@@ -800,9 +805,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'dsx:disconnect': return disconnect(msg.provider, msg.id);
       case 'dsx:open-options': chrome.runtime.openOptionsPage(); return { ok: true };
       case 'dsx:fetch': return fetchForContent(msg.url);
-      case 'dsx:list-eligible-tabs': return listEligibleTabs();
-      case 'dsx:activate-tabs': return activateTabs(msg.tabIds, msg.mode || 'show');
-      case 'dsx:register-platform': return registerPlatformContentScripts(msg);
+      case 'dsx:list-eligible-tabs':
+        if (!isTrustedExtensionPageSender(sender)) throw makeSwError('FORBIDDEN_SENDER', 'Tab listing is restricted to trusted extension pages.');
+        return listEligibleTabs();
+      case 'dsx:activate-tabs':
+        if (!isTrustedExtensionPageSender(sender)) throw makeSwError('FORBIDDEN_SENDER', 'Tab activation is restricted to trusted extension pages.');
+        return activateTabs(msg.tabIds, msg.mode || 'show');
+      case 'dsx:register-platform':
+        if (!isTrustedExtensionPageSender(sender)) throw makeSwError('FORBIDDEN_SENDER', 'Platform registration is restricted to trusted extension pages.');
+        return registerPlatformContentScripts(msg);
       case 'dsx:route-link': return routePlatformLink(msg.url);
       case 'dsx:open-project-link': return openProjectLinkImport(msg.url);
       case 'dsx:ai-status': return getAiSessionStatus();

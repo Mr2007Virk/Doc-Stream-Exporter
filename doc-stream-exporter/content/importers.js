@@ -176,6 +176,20 @@
 
     const dateOrder = detectWhatsAppDateOrder(rawEntries, opts.dateOrder);
     const warnings = [];
+    if (!opts.dateOrder) {
+      const parseParts = (ds) => String(ds || '').split(/[\/.\-]/).map((n) => parseInt(n, 10));
+      const anyDisambiguated = rawEntries.some((e) => {
+        const p = parseParts(e.dateStr);
+        return p.length === 3 && !p.some(Number.isNaN) && (p[0] >= 1000 || p[0] > 12 || p[1] > 12);
+      });
+      const anyDiffLe12 = rawEntries.some((e) => {
+        const p = parseParts(e.dateStr);
+        return p.length === 3 && !p.some(Number.isNaN) && p[0] < 1000 && p[0] <= 12 && p[1] <= 12 && p[0] !== p[1];
+      });
+      if (!anyDisambiguated && anyDiffLe12) {
+        warnings.push('Ambiguous numeric WhatsApp dates (all day/month values <= 12) defaulted to DD/MM/YYYY (DMY); pass meta.dateOrder = "MDY" for US locale exports.');
+      }
+    }
     let omittedMediaCount = 0;
     const selfAuthorLower = opts.selfAuthor ? String(opts.selfAuthor).trim().toLowerCase() : '';
 

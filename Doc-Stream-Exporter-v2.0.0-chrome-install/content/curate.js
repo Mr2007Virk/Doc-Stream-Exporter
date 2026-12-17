@@ -340,6 +340,15 @@
   /* ---------------- 3. Canonical URL Stripping & Link Extraction ---------------- */
   function trimTrailingUrlPunctuation(raw) {
     let s = String(raw || '').trim();
+    while ((s.startsWith('<') && s.endsWith('>')) || /^(\(+https?:\/\/)/i.test(s)) {
+      if (s.startsWith('<') && s.endsWith('>')) {
+        s = s.slice(1, -1).trim();
+      } else if (s.startsWith('(')) {
+        s = s.slice(1);
+        if (s.endsWith(')')) s = s.slice(0, -1);
+        s = s.trim();
+      }
+    }
     const countChar = (str, ch) => {
       let n = 0;
       for (let i = 0; i < str.length; i++) if (str[i] === ch) n++;
@@ -406,7 +415,7 @@
     return false;
   }
 
-  C.canonicalizeUrl = function (rawUrl, config) {
+  function canonicalizeUrlOnce(rawUrl, config) {
     if (!rawUrl || typeof rawUrl !== 'string') return null;
     const cfg = Object.assign({}, C.DEFAULTS, config || {});
     const stripRules = Array.isArray(cfg.stripParams) ? cfg.stripParams : C.DEFAULTS.stripParams;
@@ -486,6 +495,16 @@
     const qs = searchParams.toString();
     const authority = host + (port ? (':' + port) : '');
     return protocol + '//' + authority + pathname + (qs ? ('?' + qs) : '');
+  }
+
+  C.canonicalizeUrl = function (rawUrl, config) {
+    let cur = canonicalizeUrlOnce(rawUrl, config);
+    for (let step = 0; step < 16 && cur !== null; step++) {
+      const next = canonicalizeUrlOnce(cur, config);
+      if (next === cur) break;
+      cur = next;
+    }
+    return cur;
   };
 
   C.extractLinks = function (conversations, config) {

@@ -532,7 +532,7 @@
     });
 
     const body = h('div', { class: 'scroll' },
-      h('div', { class: 'warn', text: 'Pre-Export Curation Studio: "Exclude" omits items from primary bundles only (retained in curation-manifest.json and IndexedDB). "Archive" places items into archive/. Original remote chats are NEVER deleted.' }),
+      h('div', { class: 'warn', text: 'Pre-Export Curation Studio: "Exclude" omits items from primary bundles only (metadata retained in curation-manifest.json; collected IndexedDB records and original remote chats are NEVER deleted). "Archive" places full items into archive/.' }),
       tabBar,
       kwInput,
       batchBar,

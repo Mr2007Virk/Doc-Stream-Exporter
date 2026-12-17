@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Doc Stream Exporter",
-  "version": "2.0.5",
+  "version": "2.1.0",
   "description": "Export ChatGPT and Gemini chats with attachments as documents or ZIPs locally, to Google Drive, or to GitHub.",
   "permissions": [
     "storage",

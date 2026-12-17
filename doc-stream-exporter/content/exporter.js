@@ -210,7 +210,7 @@
         });
         out.push('');
       } else {
-        out.push('CURATED CANVERSATION LINKS (' + linkArr.length + ')'.replace('CANVERSATION', 'CANONICAL'));
+        out.push('CURATED CANONICAL LINKS (' + linkArr.length + ')');
         out.push('-'.repeat(60));
         linkArr.forEach((l) => {
           const tags = Array.isArray(l.labels) && l.labels.length ? (' [' + l.labels.join(', ') + ']') : '';

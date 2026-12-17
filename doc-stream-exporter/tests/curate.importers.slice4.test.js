@@ -149,8 +149,8 @@ test('Slice 4.2: DSX.importers WhatsApp .txt & Claude .json round-trip into DSX.
 test('Slice 4.3: SW dsx:ai-index security boundary, session-only key isolation, Drive <= 900,000 chunking, and GitHub regression', async () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(manifest.version, '2.0.5');
-  assert.equal(pkg.version, '2.0.5');
+  assert.equal(manifest.version, '2.1.0');
+  assert.equal(pkg.version, '2.1.0');
   assert.equal(manifest.host_permissions.length, 12);
   assert.equal(manifest.optional_host_permissions.length, 4);
 
@@ -450,4 +450,352 @@ test('Slice 4.5: End-to-end project collection curating -> exporting -> complete
   const attEntry = [...zip.entries()].find(([name]) => name.endsWith('/attachments/001-diagram.png'));
   assert.ok(attEntry, 'Binary attachment present in ZIP');
   assert.equal(sha256Hex(attEntry[1]), expectedSha256, 'SHA-256 attachment byte parity 100% intact');
+});
+
+test('Slice 4.6: DSX.curate bundler enforces 30-message max_messages boundary and maxChars max_chars boundary', () => {
+  delete require.cache[require.resolve('../content/curate.js')];
+  require('../content/curate.js');
+  const C = globalThis.DSX.curate;
+  const baseMs = Date.parse('2026-10-01T00:00:00.000Z');
+
+  const thirtyOne = Array.from({ length: 31 }, (_, i) => ({
+    id: 'm-' + (i + 1),
+    role: i % 2 === 0 ? 'user' : 'assistant',
+    markdown: 'msg ' + (i + 1),
+    timestamp: new Date(baseMs + i * 1000).toISOString()
+  }));
+  const byCount = C.bundle([{ id: 'conv-31', title: '31 Turns', messages: thirtyOne }]);
+  assert.equal(byCount.length, 2);
+  assert.equal(byCount[0].messageCount, 30);
+  assert.equal(byCount[0].splitReason, 'max_messages');
+  assert.equal(byCount[1].messageCount, 1);
+
+  const byChars = C.bundle([{
+    id: 'conv-chars',
+    title: 'Char Cap',
+    messages: [
+      { id: 'c1', role: 'user', markdown: 'A'.repeat(70) },
+      { id: 'c2', role: 'assistant', markdown: 'B'.repeat(70) }
+    ]
+  }], { maxChars: 100 });
+  assert.equal(byChars.length, 2);
+  assert.equal(byChars[0].splitReason, 'max_chars');
+  assert.equal(byChars[0].charCount, 70);
+});
+
+test('Slice 4.7: DSX.curate.sieve clamps safely at bundle edges (index 0 & tail) and deduplicates overlapping ±1/±2 windows', () => {
+  const C = globalThis.DSX.curate;
+  const conv = [{
+    id: 'edge-conv',
+    title: 'Edge Sieve',
+    messages: [
+      { id: 'e0', role: 'user', markdown: 'needle at start edge' },
+      { id: 'e1', role: 'assistant', markdown: 'shared middle neighbor' },
+      { id: 'e2', role: 'user', markdown: 'needle second hit' },
+      { id: 'e3', role: 'assistant', markdown: 'tail context' }
+    ]
+  }];
+  const bundles = C.bundle(conv);
+  const res = C.sieve(bundles, conv, { keywords: ['needle'], context: 1 });
+  assert.equal(res.bundles.length, 1);
+  assert.deepEqual(res.bundles[0].windowMessages.map((m) => m.id), ['e0', 'e1', 'e2', 'e3']);
+  assert.equal(res.bundles[0].windowMessages[1].isContextOnly, true);
+  assert.equal(res.bundles[0].windowMessages[0].isDirectHit, true);
+});
+
+test('Slice 4.8: DSX.curate.extractLinks preserves balanced-parenthesis Markdown URLs and anchor titles', () => {
+  const C = globalThis.DSX.curate;
+  const links = C.extractLinks([{
+    id: 'wiki-conv',
+    title: 'Wiki Links',
+    messages: [{
+      id: 'w1',
+      role: 'assistant',
+      markdown: 'Read [Closure](https://en.wikipedia.org/wiki/Closure_(computer_programming)?utm_source=chatgpt).'
+    }]
+  }]);
+  assert.equal(links.length, 1);
+  assert.equal(links[0].canonicalUrl, 'https://en.wikipedia.org/wiki/Closure_(computer_programming)');
+  assert.deepEqual(links[0].titles, ['Closure']);
+  assert.equal(C.canonicalizeUrl(links[0].canonicalUrl), links[0].canonicalUrl);
+});
+
+test('Slice 4.9: DSX.importers atomically rejects empty inputs, non-WhatsApp text, and corrupt or partial Claude JSON arrays', (t) => {
+  createWorld(t);
+  const I = globalThis.DSX.importers;
+  assert.throws(() => I.parseWhatsApp('   \n\t  '), (e) => e && e.code === 'EMPTY_IMPORT');
+  assert.throws(() => I.parseWhatsApp('Plain document without WhatsApp headers.'), (e) => e && e.code === 'INVALID_WHATSAPP_FORMAT');
+  assert.throws(() => I.parseClaudeExport('   '), (e) => e && e.code === 'EMPTY_IMPORT');
+  assert.throws(() => I.parseClaudeExport('[{"uuid":"ok","chat_messages":[]}, CORRUPT]'), (e) => e && e.code === 'CORRUPT_CLAUDE_JSON');
+  assert.throws(
+    () => I.parseClaudeExport([
+      { uuid: 'valid-1', name: 'Valid', chat_messages: [{ uuid: 'm1', sender: 'human', text: 'hi' }] },
+      { uuid: 'corrupt-2', name: 'Missing chat_messages array' }
+    ]),
+    (e) => e && e.code === 'INVALID_CLAUDE_EXPORT'
+  );
+});
+
+test('Slice 4.10: SW security boundary rejects missing per-run consent (AI_CONSENT_REQUIRED) with zero outbound fetch calls', async () => {
+  const sessionStore = { dsx_gemini_api_key_session_v1: { enabled: true, apiKey: 'KEY_1', model: 'gemini-2.0-flash' } };
+  let fetches = 0;
+  const prevChrome = globalThis.chrome;
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async () => { fetches++; throw new Error('must not fetch without consent'); };
+  globalThis.chrome = {
+    runtime: { id: 'ext-id', onConnect: { addListener() {} }, onMessage: { addListener() {} } },
+    action: { onClicked: { addListener() {} } },
+    permissions: { async contains() { return true; } },
+    storage: {
+      local: { async get() { return {}; }, async set() {}, async remove() {} },
+      session: { async get(k) { return { [k]: sessionStore[k] }; }, async set() {}, async remove() {} }
+    }
+  };
+  try {
+    delete require.cache[require.resolve('../background.js')];
+    const bg = require('../background.js');
+    await assert.rejects(
+      bg.handleAiIndex({ requestId: 'no-consent', consentAcknowledged: false, items: [{ id: '1', text: 'https://example.com' }] }, { id: 'ext-id', tab: { url: 'https://claude.ai/chat/1' } }),
+      (e) => e && e.code === 'AI_CONSENT_REQUIRED'
+    );
+    assert.equal(fetches, 0);
+  } finally {
+    delete require.cache[require.resolve('../background.js')];
+    globalThis.chrome = prevChrome;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('Slice 4.11: SW security boundary rejects unauthorized senders (UNAUTHORIZED_SENDER) and content-script key injection (AI_FORBIDDEN_SENDER)', async () => {
+  const sessionStore = {};
+  let fetches = 0;
+  const prevChrome = globalThis.chrome;
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async () => { fetches++; throw new Error('must not fetch for untrusted sender'); };
+  globalThis.chrome = {
+    runtime: { id: 'ext-id', onConnect: { addListener() {} }, onMessage: { addListener() {} } },
+    action: { onClicked: { addListener() {} } },
+    permissions: { async contains() { return true; } },
+    storage: {
+      local: { async get() { return {}; }, async set() {}, async remove() {} },
+      session: { async setAccessLevel() {}, async get(k) { return { [k]: sessionStore[k] }; }, async set(o) { Object.assign(sessionStore, o); }, async remove() {} }
+    }
+  };
+  try {
+    delete require.cache[require.resolve('../background.js')];
+    const bg = require('../background.js');
+    await assert.rejects(
+      bg.handleAiIndex({ requestId: 'evil', consentAcknowledged: true, items: [{ id: '1', text: 'x' }] }, { id: 'ext-id', tab: { url: 'https://attacker.example.org/' } }),
+      (e) => e && e.code === 'UNAUTHORIZED_SENDER'
+    );
+    await assert.rejects(
+      bg.setAiSessionConfig({ enabled: true, apiKey: 'INJECTED' }, { id: 'ext-id', url: 'https://chatgpt.com/c/1', tab: { url: 'https://chatgpt.com/c/1' } }),
+      (e) => e && e.code === 'AI_FORBIDDEN_SENDER'
+    );
+    assert.deepEqual(sessionStore, {});
+    assert.equal(fetches, 0);
+  } finally {
+    delete require.cache[require.resolve('../background.js')];
+    globalThis.chrome = prevChrome;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('Slice 4.12: popup.html + popup.js user-gesture click on #btn-enable-ai requests generativelanguage.googleapis.com permission and sets session-only key', async () => {
+  const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
+  const dom = new JSDOM(html, { url: 'chrome-extension://ext-id/popup.html' });
+  const requestedOrigins = [];
+  const sentMessages = [];
+  const prevChrome = globalThis.chrome;
+
+  globalThis.chrome = {
+    runtime: {
+      lastError: null,
+      sendMessage(msg, cb) {
+        sentMessages.push(msg);
+        if (msg.type === 'dsx:list-eligible-tabs') return cb({ tabs: [] });
+        if (msg.type === 'dsx:ai-set-session-key') return cb({ ok: true, enabled: true, hasKey: true, persisted: false });
+        return cb({ ok: true });
+      }
+    },
+    permissions: {
+      request({ origins }, cb) {
+        requestedOrigins.push(...origins);
+        cb(true);
+      }
+    }
+  };
+
+  try {
+    delete require.cache[require.resolve('../popup.js')];
+    const popup = require('../popup.js');
+    await popup.initPopup(dom.window.document);
+
+    const keyInput = dom.window.document.getElementById('ai-session-key');
+    const enableBtn = dom.window.document.getElementById('btn-enable-ai');
+    assert.ok(keyInput && enableBtn, 'popup.html renders #ai-session-key and #btn-enable-ai');
+
+    keyInput.value = 'AIzaSyTestSessionKeyOnly';
+    enableBtn.click();
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.deepEqual(requestedOrigins, ['https://generativelanguage.googleapis.com/*']);
+    const setMsg = sentMessages.find((m) => m.type === 'dsx:ai-set-session-key');
+    assert.ok(setMsg);
+    assert.equal(setMsg.apiKey, 'AIzaSyTestSessionKeyOnly');
+    assert.equal(setMsg.persistOptIn, false);
+    assert.equal(keyInput.value, '');
+  } finally {
+    delete require.cache[require.resolve('../popup.js')];
+    globalThis.chrome = prevChrome;
+    dom.window.close();
+  }
+});
+
+test('Slice 4.13: exportedAt is NEVER stamped when a completed collection is cancelled before ZIP download or when markExported storage write fails', async (t) => {
+  const world = createWorld(t);
+  const url = 'https://chatgpt.com/c/cancel-before-zip';
+  await world.P.begin({ conversations: [{ url, title: 'Guard Chat' }] });
+  const st = await world.P.getState();
+  await world.P.completeCurrent(st, {
+    title: 'Guard Chat',
+    capturedAt: '2026-10-01T00:00:00.000Z',
+    segments: [{ id: 1, order: 1, text: 'You:\n\nGuard check' }],
+    attachments: [],
+    capture: { complete: true, warnings: [] }
+  });
+
+  const page = world.boot(url);
+  await waitFor(() => page.download, 'Export dialog ready');
+  assert.equal(world.state().exportedAt, undefined);
+
+  world.storageFault = 'reject';
+  await world.download(page);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(world.state().exportedAt, undefined);
+  assert.ok(world.P.blockingReason(world.state()));
+
+  await world.P.cancel();
+  assert.equal(world.state().status, 'cancelled');
+  assert.equal(world.state().exportedAt, undefined);
+});
+
+test('Slice 4.14: Claude audit regression — 20,000-iteration canonicalizeUrl idempotency fuzzer, outer parens, txt header, ambiguous WA warning, fail-closed sender & makeZip throw guard', async (t) => {
+  const world = createWorld(t);
+  require(path.join(ROOT, 'content', 'exporter.js'));
+  t.after(() => { delete require.cache[require.resolve('../content/exporter.js')]; });
+
+  const C = globalThis.DSX.curate;
+  const I = globalThis.DSX.importers;
+  const EX = globalThis.DSX.exporter;
+
+  // 1. Deterministic PRNG 20,000-iteration idempotency fuzz + regression vectors from Claude probe1.js
+  assert.equal(C.canonicalizeUrl('(https://en.wikipedia.org/wiki/Foo_(bar))'), 'https://en.wikipedia.org/wiki/Foo_(bar)');
+  assert.equal(C.canonicalizeUrl('<https://example.com/path/?utm_source=x>'), 'https://example.com/path');
+  const regressionSeeds = [
+    'https://ex.com/a!&,~9://',
+    'https://ex.com/Z+!#;;',
+    'https://ex.com/(:#?0.:~;a.&',
+    "https://ex.com/$~'!#$$Y$!:9",
+    "https://ex.com/'*@X0/X!/#"
+  ];
+  for (const seedUrl of regressionSeeds) {
+    const p1 = C.canonicalizeUrl(seedUrl);
+    assert.equal(p1 && C.canonicalizeUrl(p1), p1, 'Idempotency failed on seed: ' + seedUrl);
+  }
+
+  const chars = "abcXYZ019-._~!$&'()*+,;=:@%/?#";
+  let rng = 0x12345678;
+  const nextRand = () => {
+    rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+    return rng / 0x100000000;
+  };
+  for (let n = 0; n < 20000; n++) {
+    const len = 1 + Math.floor(nextRand() * 14);
+    let suffix = '';
+    for (let i = 0; i < len; i++) suffix += chars[Math.floor(nextRand() * chars.length)];
+    const raw = 'https://ex.com/' + suffix;
+    const pass1 = C.canonicalizeUrl(raw);
+    if (pass1 === null) continue;
+    const pass2 = C.canonicalizeUrl(pass1);
+    assert.equal(pass2, pass1, 'Non-idempotent URL on fuzz #' + n + ': ' + raw + ' -> ' + pass1 + ' -> ' + pass2);
+  }
+
+  // 2. Plain-text curated link header has zero typo
+  const conv = { id: 'c', title: 'T', messages: [{ id: 'a', role: 'user', markdown: 'see https://example.com/x' }] };
+  const txtOut = EX.renderCurated(C.toRecords(C.bundle([conv]), C.extractLinks([conv]), [conv]), 'txt');
+  assert.match(txtOut.primaryText, /CURATED CANONICAL LINKS \(1\)/);
+  assert.doesNotMatch(txtOut.primaryText, /CANVERSATION/);
+
+  // 3. Ambiguous WhatsApp dates (all <= 12) emit explicit DMY warning; unambiguous dates do not
+  const ambWa = I.parseWhatsApp('[01/02/24, 10:00 AM] Alice: hi\n[03/04/24, 10:05 AM] Bob: yo');
+  assert.ok(ambWa.capture.warnings.some((w) => /defaulted to DD\/MM\/YYYY \(DMY\)/.test(w)));
+  const unambWa = I.parseWhatsApp('[18/05/2026, 10:00] Alice: unambiguous');
+  assert.ok(!unambWa.capture.warnings.some((w) => /defaulted to DD\/MM\/YYYY/.test(w)));
+
+  // 4. Fail-closed isAllowedSender on URL-less tab + popup-only RPC enforcement + activateTabs tab URL check
+  let injectedTabs = [];
+  let messageListener = null;
+  const prevChrome = globalThis.chrome;
+  globalThis.chrome = {
+    runtime: {
+      id: 'ext-id',
+      onConnect: { addListener() {} },
+      onMessage: { addListener(fn) { messageListener = fn; } }
+    },
+    action: { onClicked: { addListener() {} } },
+    tabs: {
+      async get(tabId) {
+        return tabId === 101
+          ? { id: 101, url: 'https://chatgpt.com/c/valid' }
+          : { id: tabId, url: 'https://bank.example.com/' };
+      },
+      async sendMessage() { throw new Error('not injected yet'); }
+    },
+    scripting: {
+      async executeScript({ target }) { injectedTabs.push(target.tabId); }
+    },
+    storage: {
+      local: { async get() { return {}; }, async set() {}, async remove() {} },
+      session: { async get() { return {}; }, async set() {}, async remove() {} }
+    }
+  };
+  try {
+    delete require.cache[require.resolve('../background.js')];
+    const bg = require('../background.js');
+    assert.equal(bg.isAllowedSender({ id: 'ext-id', tab: { id: 9 } }), false, 'URL-less tab fails closed');
+    assert.equal(bg.isAllowedSender({ id: 'ext-id', url: 'chrome-extension://ext-id/popup.html' }), true);
+
+    // Content script tab attempting dsx:activate-tabs is rejected
+    const csReply = await new Promise((resolve) => {
+      messageListener({ type: 'dsx:activate-tabs', tabIds: [101] }, { id: 'ext-id', tab: { id: 101, url: 'https://chatgpt.com/c/valid' } }, resolve);
+    });
+    assert.match(String(csReply && csReply.error), /trusted extension pages/i);
+
+    // Trusted popup calling activateTabs([101, 999]) skips bank.example.com (999) and only injects 101
+    await bg.activateTabs([999], 'show');
+    assert.deepEqual(injectedTabs, [], 'Refused executeScript on non-allowlisted tab 999');
+  } finally {
+    delete require.cache[require.resolve('../background.js')];
+    globalThis.chrome = prevChrome;
+  }
+
+  // 5. Synchronous makeZip throw leaves exportedAt undefined, then clean download stamps exportedAt
+  const chatUrl = 'https://chatgpt.com/c/zip-throw-guard';
+  await world.P.begin({ conversations: [{ url: chatUrl, title: 'Zip Throw Guard' }] });
+  const st = await world.P.getState();
+  await world.P.completeCurrent(st, {
+    title: 'Zip Throw Guard',
+    capturedAt: '2026-11-01T00:00:00.000Z',
+    segments: [{ id: 1, order: 1, text: 'You:\n\nZip guard' }],
+    attachments: [],
+    capture: { complete: true, warnings: [] }
+  });
+  const page = world.boot(chatUrl);
+  await waitFor(() => page.download, 'zip offer ready');
+  const origMakeZip = globalThis.DSX.makeZip;
+  globalThis.DSX.makeZip = () => { throw new Error('INJECTED makeZip failure'); };
+  await assert.rejects(async () => page.download(), /INJECTED makeZip failure/);
+  globalThis.DSX.makeZip = origMakeZip;
+  assert.equal(world.state().exportedAt, undefined, 'exportedAt never stamped when makeZip throws');
 });

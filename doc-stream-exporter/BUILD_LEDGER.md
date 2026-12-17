@@ -61,3 +61,19 @@
 - **Recorded Limitations:**
   1. Local `.txt` / `.json` file imports inside `DSX.archive.openCuration` remain strictly in-memory for curation and local bundle export — they never overwrite or collide with live `https://` records inside `dsx_project_archive_v1` IndexedDB.
   2. Package and manifest versions remain `"2.0.5"` per directive until the final post-Slice-4 v2.1.0 release audit.
+
+## Final v2.1.0 Release Self-Audit (Step 0 & Section 1 Remediation)
+- **Step 0 Baseline Audited:** `2329f59` (`feat/v2.1.0-slice4-curation-importers`, 21 files, 0 `P0` security/XSS/CSP defects).
+- **Verified Findings & Section 1 Remediations:**
+  - `F-01` (`P1`, RESOLVED): Added `#ai-session-key` (`type="password"`) and `#btn-enable-ai` to `popup.html` (+ mirror) with zero inline event handlers.
+  - `F-02` (`P1`, RESOLVED): Added 8 permanent regression subtests (`Slice 4.6`-`Slice 4.13`) in `tests/curate.importers.slice4.test.js` (`176 -> 184` total tests).
+
+## Section 2: Final v2.1.0 Release Packaging & Tag Closure
+- **Release Version:** `2.1.0` (`package.json`, `manifest.json`, `Doc-Stream-Exporter-v2.0.0-chrome-install/manifest.json`, `README.md`).
+- **Final Test Count:** `185/185` passing (`0` failed, `0` skipped).
+- **Deferred Scope:** Slice 5 (`udm=50` Google Search AI Mode) explicitly excluded from `v2.1.0` (queued for `v2.1.1`).
+- **ChatCurate External Parity:** Remains honestly logged as `UNVERIFIED` (`ChatCurate-main/index.html` absent; `<locked_curation_defaults>` enforced).
+
+## Post-Claude Adversarial Fuzz & Security Seal (`v2.1.0`)
+- Sealed all 5 fuzz/audit edge cases (`C.canonicalizeUrl` fixed-point idempotency + outer paren unwrap, fail-closed `isAllowedSender` + popup-only RPC split + `activateTabs` tab URL check, `.txt` link header typo, ambiguous WhatsApp DMY warning + accurate Curation Studio retention copy, and `README.md` `docs/proof/v2.0.5/` paths + `v2.1.0` feature overview).
+- Added permanent `Slice 4.14` (20,000-iteration fuzzer + security & `makeZip` throw probes) -> `185/185` passing (`0` failed, `0` skipped).
