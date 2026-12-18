@@ -26,7 +26,7 @@
   function normalizePlatform(rawPlatform, classified) {
     const candidate = String(rawPlatform || (classified && classified.platform) || '').trim().toLowerCase();
     if (VALID_PLATFORMS.has(candidate)) return candidate;
-    if (candidate === 'gemini enterprise' || candidate === 'vertex') return 'gemini-enterprise', 'google-ai-mode';
+    if (candidate === 'gemini enterprise' || candidate === 'vertex') return 'gemini-enterprise';
     return 'import';
   }
 
@@ -71,7 +71,8 @@
     if (role === 'participant') return 'Participant';
     if (platform === 'claude') return 'Claude';
     if (platform === 'gemini') return 'Gemini';
-    if (platform === 'gemini-enterprise', 'google-ai-mode') return 'Gemini Enterprise';
+    if (platform === 'gemini-enterprise') return 'Gemini Enterprise';
+    if (platform === 'google-ai-mode') return 'Google AI Mode';
     if (platform === 'chatgpt') return 'ChatGPT';
     return 'Assistant';
   }

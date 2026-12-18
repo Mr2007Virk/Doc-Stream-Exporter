@@ -48,7 +48,7 @@
   }
 
   async function captureFullConversation(root, progress) {
-    const activeAdapter = DSX.adapters && typeof DSX.adapters.current === 'function' ? DSX.adapters.current() : null;
+    const activeAdapter = typeof DSX.getAdapter === 'function' ? DSX.getAdapter() : null;
     if (activeAdapter && activeAdapter.id === 'google-ai-mode' && typeof activeAdapter.captureConversation === 'function') {
       return activeAdapter.captureConversation({ shouldStop: () => projectCancelRequested });
     }
