@@ -1,8 +1,8 @@
 /*
  * Test harness for the collection-start transition.
  *
- * Real: shared.js, content/archive.js, content/project.js, content/main.js, and
- * fake-indexeddb's transaction engine.
+ * Real: shared.js, content/platforms.js, content/normalize.js, content/archive.js,
+ * content/project.js, content/main.js, and fake-indexeddb's transaction engine.
  * Simulated: chrome.storage.local, the page, the UI, the scanner, "page reload".
  *
  * A reload here re-evaluates the modules over the same stored data. It is NOT a
@@ -17,7 +17,17 @@ const path = require('node:path');
 const { IDBFactory } = require('fake-indexeddb');
 
 const ROOT = path.join(__dirname, '..', '..');
-const MODULES = ['shared.js', 'content/archive.js', 'content/project.js', 'content/main.js'].map((f) => path.join(ROOT, f));
+const MODULES = [
+  'shared.js',
+  'content/platforms.js',
+  'content/normalize.js',
+  'content/curate.js',
+  'content/importers.js',
+  'content/archive.js',
+  'content/project.js',
+  'content/main.js'
+].map((f) => path.join(ROOT, f));
+const MAIN_MODULE_INDEX = MODULES.length - 1;
 const DB_NAME = 'dsx_project_archive_v1';
 const STORE = 'records';
 const STATE_KEY = 'dsx_project_collection_v1';
@@ -142,7 +152,7 @@ function createWorld(t) {
     MODULES.forEach((file) => delete require.cache[file]);
     delete globalThis.DSX;
     delete globalThis.__dsxInstalled;
-    MODULES.slice(0, 3).forEach((file) => require(file));
+    MODULES.slice(0, MAIN_MODULE_INDEX).forEach((file) => require(file));
     world.P = globalThis.DSX.project;
     return world.P;
   };
@@ -152,7 +162,7 @@ function createWorld(t) {
     world.reload();
     const url = new URL(href);
     const page = { assigned: [], toasts: [], progressCount: 0, progressOptions: null, scans: 0, scanFailures: 0, download: null, handlers: null };
-    define('location', { href: url.href, origin: url.origin, hostname: url.hostname, assign: (to) => page.assigned.push(to) });
+    define('location', { href: url.href, origin: url.origin, pathname: url.pathname, search: url.search, hostname: url.hostname, assign: (to) => page.assigned.push(to) });
     const main = { innerText: 'rendered conversation '.repeat(10), querySelectorAll: () => [{}] };
     define('document', { title: 'test', querySelector: () => main });
     const DSX = globalThis.DSX;
@@ -168,7 +178,7 @@ function createWorld(t) {
       if (options.onScan) await options.onScan(page);
       return { segments: [{ id: 1, order: 1, text: 'NEW capture of ' + url.pathname }], attachments: options.scanAttachments || [], capture: { complete: true, warnings: [] } };
     } };
-    require(MODULES[3]);
+    require(MODULES[MAIN_MODULE_INDEX]);
     world.page = page;
     return page;
   };

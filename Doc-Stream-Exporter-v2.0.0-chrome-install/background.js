@@ -1,7 +1,18 @@
 /* Doc Stream Exporter - background service worker.
- * Handles account connections (Google, GitHub) and uploads (Drive/Docs, GitHub). */
+ * Handles account connections (Google, GitHub), uploads (Drive/Docs, GitHub),
+ * multi-platform URL routing, dynamic content-script registration, sender allowlists,
+ * and session-isolated optional AI link indexing. */
 /* global chrome, importScripts */
-if (typeof importScripts === 'function') importScripts('shared.js');
+if (typeof importScripts === 'function') {
+  importScripts('shared.js', 'content/platforms.js');
+} else if (typeof require === 'function') {
+  if (!globalThis.DSX || !globalThis.DSX.composeDocs) {
+    try { require('./shared.js'); } catch (_) { /* ignore */ }
+  }
+  if (!globalThis.DSX || !globalThis.DSX.platforms) {
+    try { require('./content/platforms.js'); } catch (_) { /* ignore */ }
+  }
+}
 const DSX = globalThis.DSX;
 
 const SETTINGS_KEY = 'dsx_settings';
@@ -65,11 +76,9 @@ async function googleAuthorize(interactive, loginHint) {
   if (p.get('error')) throw new Error('Google sign-in failed: ' + p.get('error'));
   return { token: p.get('access_token'), expiresAt: Date.now() + (Number(p.get('expires_in')) || 3600) * 1000 - 60000 };
 }
-
 async function googleUserinfo(token) {
   return jsonFetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: bearer(token) });
 }
-
 async function connectGoogle() {
   const t = await googleAuthorize(true);
   const info = await googleUserinfo(t.token);
@@ -78,7 +87,6 @@ async function connectGoogle() {
   await saveAccounts(accounts);
   return { id: info.email, label: info.email };
 }
-
 async function googleToken(email) {
   const accounts = await getAccounts();
   const acc = accounts.google[email];
@@ -136,7 +144,6 @@ async function listAccounts() {
     partSize: s.partSize || 25000
   };
 }
-
 async function disconnect(provider, id) {
   const a = await getAccounts();
   if (provider === 'google' && a.google[id]) {
@@ -149,14 +156,12 @@ async function disconnect(provider, id) {
 
 /* ---------------- Google Drive / Docs ---------------- */
 const DRIVE = 'https://www.googleapis.com/drive/v3';
-
 async function driveCreateFolder(token, name) {
   return jsonFetch(`${DRIVE}/files?fields=id,webViewLink`, {
     method: 'POST', headers: bearer(token, { 'Content-Type': 'application/json' }),
     body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder' })
   });
 }
-
 async function driveUpload(token, folderId, name, mime, bytes) {
   const boundary = 'dsx' + Math.random().toString(36).slice(2);
   const meta = JSON.stringify({ name, parents: [folderId] });
@@ -169,14 +174,12 @@ async function driveUpload(token, folderId, name, mime, bytes) {
     method: 'POST', headers: bearer(token, { 'Content-Type': `multipart/related; boundary=${boundary}` }), body
   });
 }
-
 async function driveShareAnyone(token, fileId) {
   return jsonFetch(`${DRIVE}/files/${fileId}/permissions`, {
     method: 'POST', headers: bearer(token, { 'Content-Type': 'application/json' }),
     body: JSON.stringify({ role: 'reader', type: 'anyone' })
   });
 }
-
 async function createGoogleDoc(token, folderId, title, text) {
   const jsonHdr = bearer(token, { 'Content-Type': 'application/json' });
   const doc = await jsonFetch('https://docs.googleapis.com/v1/documents', { method: 'POST', headers: jsonHdr, body: JSON.stringify({ title }) });
@@ -193,7 +196,6 @@ async function createGoogleDoc(token, folderId, title, text) {
   });
   return { id: doc.documentId, url: `https://docs.google.com/document/d/${doc.documentId}/edit` };
 }
-
 async function exportToDrive(job, files, progress) {
   const token = await googleToken(job.account);
   const cfg = job.google || {};
@@ -202,7 +204,6 @@ async function exportToDrive(job, files, progress) {
   progress(5, 'Created Drive folder');
   const links = [{ label: 'Open Drive folder', url: folderUrl }];
   const shareIds = [];
-
   const fileLinks = new Map();
   if (job.saveAttachmentFiles) {
     const todo = job.attachments.filter((a) => files.has(a.idx));
@@ -215,7 +216,6 @@ async function exportToDrive(job, files, progress) {
       shareIds.push(up.id);
     }
   }
-
   const docs = DSX.composeDocs(job.docs, job.attachments, {
     embed: job.embedAttachments,
     linkFor: (a) => fileLinks.get(a.idx) || ''
@@ -237,7 +237,6 @@ async function exportToDrive(job, files, progress) {
       shareIds.push(up.id);
     }
   }
-
   if (cfg.visibility === 'anyone') {
     progress(92, 'Making items viewable by anyone with the link');
     await driveShareAnyone(token, folder.id);
@@ -256,7 +255,6 @@ async function exportToGithub(job, files, progress) {
     ...(init || {}),
     headers: bearer(acc.token, { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' })
   });
-
   let repoInfo;
   if (cfg.mode === 'new') {
     progress(5, 'Creating repository');
@@ -272,7 +270,6 @@ async function exportToGithub(job, files, progress) {
   const owner = repoInfo.owner.login;
   const repo = repoInfo.name;
   const branch = cfg.branch || repoInfo.default_branch || 'main';
-
   const branchSha = async (b) => {
     for (let attempt = 0; attempt < 6; attempt++) {
       try { return (await gh(`/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(b)}`)).object.sha; }
@@ -284,7 +281,6 @@ async function exportToGithub(job, files, progress) {
     }
     return null;
   };
-
   progress(15, 'Reading branch');
   let headSha = await branchSha(branch);
   if (!headSha && branch !== repoInfo.default_branch) {
@@ -295,7 +291,6 @@ async function exportToGithub(job, files, progress) {
     }
   }
   if (!headSha) throw new Error('This repository has no commits yet. Add a README on GitHub (or use "New repository") and try again.');
-
   const baseDir = String(cfg.path || '').replace(/^\/+|\/+$/g, '');
   const prefix = baseDir ? baseDir + '/' : '';
   const fileLinks = new Map();
@@ -310,7 +305,6 @@ async function exportToGithub(job, files, progress) {
   }
   DSX.composeDocs(job.docs, job.attachments, { embed: job.embedAttachments, linkFor: (a) => fileLinks.get(a.idx) || '' })
     .forEach((d) => entries.push({ path: prefix + d.name, bytes: DSX.encodeUtf8(d.text) }));
-
   const tree = [];
   for (let i = 0; i < entries.length; i++) {
     progress(20 + Math.round((i / entries.length) * 60), `Uploading ${entries[i].path}`);
@@ -319,7 +313,6 @@ async function exportToGithub(job, files, progress) {
     });
     tree.push({ path: entries[i].path, mode: '100644', type: 'blob', sha: blob.sha });
   }
-
   progress(85, 'Creating commit');
   const baseCommit = await gh(`/repos/${owner}/${repo}/git/commits/${headSha}`);
   const newTree = await gh(`/repos/${owner}/${repo}/git/trees`, { method: 'POST', body: JSON.stringify({ base_tree: baseCommit.tree.sha, tree }) });
@@ -328,7 +321,6 @@ async function exportToGithub(job, files, progress) {
     body: JSON.stringify({ message: cfg.message || `Add export: ${job.title}`, tree: newTree.sha, parents: [headSha] })
   });
   await gh(`/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, { method: 'PATCH', body: JSON.stringify({ sha: commit.sha }) });
-
   progress(100, 'Done');
   const where = baseDir ? `/tree/${branch}/${baseDir}` : `/tree/${branch}`;
   return {
@@ -340,7 +332,64 @@ async function exportToGithub(job, files, progress) {
   };
 }
 
-/* ---------------- plumbing ---------------- */
+/* ---------------- plumbing & allowlists ---------------- */
+const CONTENT_SCRIPT_FILES = [
+  'shared.js',
+  'content/platforms.js',
+  'content/normalize.js',
+  'content/curate.js',
+  'content/importers.js',
+  'content/scanner.js',
+  'content/adapters.js',
+  'content/archive.js',
+  'content/exporter.js',
+  'content/ui.js',
+  'content/dialog.js',
+  'content/archive-ui.js',
+  'content/project.js',
+  'content/main.js'
+];
+const PENDING_IMPORT_KEY = 'dsx_pending_project_import';
+const ALLOWED_FETCH_HOST_RE = /^(chatgpt\.com|chat\.openai\.com|([a-z0-9-]+\.)*oaiusercontent\.com|([a-z0-9-]+\.)*blob\.core\.windows\.net|gemini\.google\.com|share\.gemini\.google|([a-z0-9-]+\.)*googleusercontent\.com|claude\.ai|vertexaisearch\.cloud\.google\.com|generativelanguage\.googleapis\.com)$/i;
+
+function isAllowedFetchUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'https:' || u.username || u.password || u.port) return false;
+    return ALLOWED_FETCH_HOST_RE.test(u.hostname);
+  } catch (_) {
+    return false;
+  }
+}
+
+function supportedPlatformForUrl(rawUrl) {
+  if (DSX && DSX.platforms && typeof DSX.platforms.detectHostPlatform === 'function') {
+    return DSX.platforms.detectHostPlatform(rawUrl);
+  }
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'https:' || u.username || u.password || u.port) return null;
+    if (/^(chatgpt\.com|chat\.openai\.com)$/i.test(u.hostname)) return 'ChatGPT';
+    if (/^(gemini\.google\.com|share\.gemini\.google)$/i.test(u.hostname)) return 'Gemini';
+    if (/^claude\.ai$/i.test(u.hostname)) return 'Claude';
+    if (/^vertexaisearch\.cloud\.google\.com$/i.test(u.hostname)) return 'Gemini Enterprise';
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function isAllowedSender(sender) {
+  if (!sender) return true;
+  if (chrome.runtime && chrome.runtime.id && sender.id && sender.id !== chrome.runtime.id) {
+    return false;
+  }
+  const senderUrl = sender.url || (sender.tab && sender.tab.url) || '';
+  if (!senderUrl) return !sender.tab;
+  if (String(senderUrl).startsWith('chrome-extension://')) return true;
+  return supportedPlatformForUrl(senderUrl) !== null;
+}
+
 async function runExport(job, files, progress) {
   if (job.destination === 'gdrive') return exportToDrive(job, files, progress);
   if (job.destination === 'github') return exportToGithub(job, files, progress);
@@ -348,6 +397,9 @@ async function runExport(job, files, progress) {
 }
 
 async function fetchForContent(url) {
+  if (!isAllowedFetchUrl(url)) {
+    throw new Error('Refused background fetch for untrusted or non-HTTPS URL.');
+  }
   const res = await fetch(url, { credentials: 'include' });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const buf = new Uint8Array(await res.arrayBuffer());
@@ -389,44 +441,69 @@ function handleAuthPort(port) {
   });
 }
 
-const CONTENT_SCRIPT_FILES = [
-  'shared.js',
-  'content/scanner.js',
-  'content/adapters.js',
-  'content/archive.js',
-  'content/exporter.js',
-  'content/ui.js',
-  'content/dialog.js',
-  'content/archive-ui.js',
-  'content/project.js',
-  'content/main.js'
-];
-const PENDING_IMPORT_KEY = 'dsx_pending_project_import';
-
-function supportedPlatformForUrl(rawUrl) {
-  try {
-    const u = new URL(rawUrl);
-    if (u.protocol !== 'https:') return null;
-    if (/(^|\.)chatgpt\.com$|(^|\.)chat\.openai\.com$/i.test(u.hostname)) return 'ChatGPT';
-    if (/(^|\.)gemini\.google\.com$/i.test(u.hostname)) return 'Gemini';
-    return null;
-  } catch (_) { return null; }
-}
-
 function normalizeProjectShareUrl(rawUrl) {
   let u;
   try { u = new URL(String(rawUrl || '').trim()); }
-  catch (_) { throw new Error('Enter a valid HTTPS ChatGPT Project or share URL.'); }
-  if (u.protocol !== 'https:' || u.username || u.password) {
-    throw new Error('Project/share links must use HTTPS without embedded credentials.');
+  catch (_) { throw new Error('Enter a valid HTTPS Project, conversation, or share URL.'); }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) {
+    throw new Error('Project/share links must use HTTPS without embedded credentials or custom ports.');
   }
-  if (!/(^|\.)chatgpt\.com$|(^|\.)chat\.openai\.com$/i.test(u.hostname)) {
-    throw new Error('Only chatgpt.com or chat.openai.com Project and share links are supported.');
+  const classified = DSX && DSX.platforms && typeof DSX.platforms.classify === 'function'
+    ? DSX.platforms.classify(rawUrl)
+    : null;
+  if (classified) {
+    const preservedPath = u.origin.toLowerCase() === new URL(classified.canonicalUrl).origin.toLowerCase()
+      ? u.origin + u.pathname.replace(/\/+$/, '')
+      : classified.canonicalUrl;
+    return preservedPath + u.search;
   }
-  if (!/^\/(g\/g-p-[^/]+|projects?(?:\/|$)|share\/|c\/)/i.test(u.pathname)) {
-    throw new Error('URL does not look like a ChatGPT Project (/g/g-p-...), /project, or /share/ link.');
+  if (/^(chatgpt\.com|chat\.openai\.com)$/i.test(u.hostname) && /^\/projects\/?$/i.test(u.pathname)) {
+    return u.origin + u.pathname.replace(/\/+$/, '') + u.search;
   }
-  return u.origin + u.pathname.replace(/\/+$/, '') + u.search;
+  const hostPlatform = supportedPlatformForUrl(rawUrl);
+  if (!hostPlatform) {
+    throw new Error('Only ChatGPT, Claude, Consumer Gemini, and Gemini Enterprise links are supported.');
+  }
+  throw new Error('URL does not match a supported ' + hostPlatform + ' conversation, Project, or share link.');
+}
+
+async function registerPlatformContentScripts(target) {
+  const spec = DSX && DSX.platforms && typeof DSX.platforms.scriptSpecForTarget === 'function'
+    ? DSX.platforms.scriptSpecForTarget(target)
+    : null;
+  if (!spec) {
+    return { ok: true, registered: false, static: true };
+  }
+  const matches = Array.from(spec.matches);
+  if (chrome.permissions && typeof chrome.permissions.contains === 'function') {
+    const granted = await chrome.permissions.contains({ origins: matches });
+    if (!granted) {
+      throw new Error('Host permission not granted for ' + matches.join(', '));
+    }
+  }
+  if (!chrome.scripting || typeof chrome.scripting.registerContentScripts !== 'function') {
+    return { ok: true, id: spec.id, platform: spec.platform, registered: false, matches };
+  }
+  const definition = {
+    id: spec.id,
+    matches,
+    js: CONTENT_SCRIPT_FILES.slice(),
+    runAt: 'document_idle',
+    allFrames: false
+  };
+  let alreadyRegistered = false;
+  if (typeof chrome.scripting.getRegisteredContentScripts === 'function') {
+    const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [spec.id] });
+    alreadyRegistered = Array.isArray(existing) && existing.some((s) => s && s.id === spec.id);
+  }
+  if (alreadyRegistered) {
+    if (typeof chrome.scripting.updateContentScripts === 'function') {
+      await chrome.scripting.updateContentScripts([definition]);
+    }
+  } else {
+    await chrome.scripting.registerContentScripts([definition]);
+  }
+  return { ok: true, id: spec.id, platform: spec.platform, registered: true, updated: alreadyRegistered, matches };
 }
 
 async function listEligibleTabs() {
@@ -436,11 +513,17 @@ async function listEligibleTabs() {
   for (const tab of allTabs || []) {
     const platform = supportedPlatformForUrl(tab.url || '');
     if (!platform || typeof tab.id !== 'number') continue;
+    const classified = (DSX && DSX.platforms && typeof DSX.platforms.classify === 'function')
+      ? DSX.platforms.classify(tab.url || '')
+      : null;
     eligible.push({
       id: tab.id,
       title: tab.title || platform,
       url: tab.url,
       platform,
+      platformId: classified ? classified.platform : platform.toLowerCase().replace(/\s+/g, '-'),
+      kind: classified ? classified.kind : null,
+      requiresOptionalPermission: !!(DSX && DSX.platforms && DSX.platforms.requiresOptionalPermission(tab.url || '')),
       active: !!tab.active,
       currentWindow: !!tab.highlighted || !!tab.active
     });
@@ -455,6 +538,11 @@ async function activateTabs(tabIds, mode) {
   for (const rawId of tabIds) {
     const tabId = Number(rawId);
     if (!Number.isInteger(tabId)) continue;
+    if (chrome.tabs && typeof chrome.tabs.get === 'function') {
+      let tabInfo = null;
+      try { tabInfo = await chrome.tabs.get(tabId); } catch (_) { tabInfo = null; }
+      if (!tabInfo || !supportedPlatformForUrl(tabInfo.url || '')) continue;
+    }
     try {
       await chrome.tabs.sendMessage(tabId, { type: msgType });
       activatedCount++;
@@ -469,15 +557,226 @@ async function activateTabs(tabIds, mode) {
   return { ok: true, activatedCount };
 }
 
-async function openProjectLinkImport(rawUrl) {
+async function routePlatformLink(rawUrl) {
   const normalizedUrl = normalizeProjectShareUrl(rawUrl);
+  const classified = (DSX && DSX.platforms && typeof DSX.platforms.classify === 'function')
+    ? DSX.platforms.classify(normalizedUrl) || DSX.platforms.classify(rawUrl)
+    : null;
+  if (DSX && DSX.platforms && DSX.platforms.requiresOptionalPermission(normalizedUrl)) {
+    await registerPlatformContentScripts({ url: normalizedUrl });
+  }
   await chrome.storage.local.set({
-    [PENDING_IMPORT_KEY]: { url: normalizedUrl, requestedAt: new Date().toISOString() }
+    [PENDING_IMPORT_KEY]: {
+      url: normalizedUrl,
+      canonicalUrl: classified ? classified.canonicalUrl : normalizedUrl,
+      platform: classified ? classified.platform : 'chatgpt',
+      kind: classified ? classified.kind : 'project',
+      id: classified ? classified.id : null,
+      accountIndex: classified ? classified.accountIndex : null,
+      requestedAt: new Date().toISOString()
+    }
   });
   if (chrome.tabs && typeof chrome.tabs.create === 'function') {
     await chrome.tabs.create({ url: normalizedUrl, active: true });
   }
-  return { ok: true, normalizedUrl };
+  return {
+    ok: true,
+    normalizedUrl,
+    classified: classified || null,
+    platform: classified ? classified.platform : 'chatgpt',
+    kind: classified ? classified.kind : 'project'
+  };
+}
+
+async function openProjectLinkImport(rawUrl) {
+  return routePlatformLink(rawUrl);
+}
+
+/* ---------------- Optional Session-Isolated Gemini AI Indexing ---------------- */
+const AI_SESSION_KEY = 'dsx_gemini_api_key_session_v1';
+const AI_PERSISTED_LOCAL_KEY = 'dsx_gemini_api_key_optin_local_v1';
+const GEMINI_AI_ORIGIN = 'https://generativelanguage.googleapis.com/*';
+const DEFAULT_GEMINI_MODEL = 'gemini-2.0-flash';
+
+function makeSwError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+function getSessionStore() {
+  if (!chrome || !chrome.storage || !chrome.storage.session) {
+    throw makeSwError('AI_SESSION_UNAVAILABLE', 'chrome.storage.session is unavailable in this environment.');
+  }
+  return chrome.storage.session;
+}
+
+async function ensureSessionTrustedOnly(sessionStore) {
+  if (typeof sessionStore.setAccessLevel === 'function') {
+    try {
+      await sessionStore.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+    } catch (_) {
+      // Default MV3 access level is already TRUSTED_CONTEXTS (inaccessible to content scripts).
+    }
+  }
+}
+
+function isTrustedExtensionPageSender(sender) {
+  if (!sender) return true;
+  if (chrome.runtime && chrome.runtime.id && sender.id && sender.id !== chrome.runtime.id) {
+    return false;
+  }
+  const senderUrl = String(sender.url || (sender.tab && sender.tab.url) || '');
+  if (!senderUrl) return !sender.tab;
+  return senderUrl.startsWith('chrome-extension://');
+}
+
+async function setAiSessionConfig(msg, sender) {
+  if (!isTrustedExtensionPageSender(sender)) {
+    throw makeSwError('AI_FORBIDDEN_SENDER', 'Gemini API keys can only be configured from trusted extension pages, never from content scripts.');
+  }
+  const sessionStore = getSessionStore();
+  await ensureSessionTrustedOnly(sessionStore);
+
+  const apiKey = typeof (msg && msg.apiKey) === 'string' ? msg.apiKey.trim() : '';
+  const enabled = Boolean(msg && msg.enabled && apiKey);
+  const model = String((msg && msg.model) || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+  const persistOptIn = Boolean(msg && msg.persistOptIn === true);
+
+  if (!apiKey) {
+    await sessionStore.remove(AI_SESSION_KEY);
+    if (chrome.storage && chrome.storage.local) {
+      await chrome.storage.local.remove(AI_PERSISTED_LOCAL_KEY);
+    }
+    return { ok: true, enabled: false, hasKey: false, persisted: false };
+  }
+
+  await sessionStore.set({
+    [AI_SESSION_KEY]: {
+      enabled,
+      apiKey,
+      model,
+      updatedAt: new Date().toISOString()
+    }
+  });
+
+  if (persistOptIn && chrome.storage && chrome.storage.local) {
+    await chrome.storage.local.set({
+      [AI_PERSISTED_LOCAL_KEY]: { enabled, apiKey, model, persistedOptIn: true }
+    });
+  } else if (chrome.storage && chrome.storage.local) {
+    await chrome.storage.local.remove(AI_PERSISTED_LOCAL_KEY);
+  }
+
+  return { ok: true, enabled, hasKey: true, model, persisted: persistOptIn };
+}
+
+async function getAiSessionStatus() {
+  if (!chrome || !chrome.storage || !chrome.storage.session) {
+    return { ok: true, enabled: false, hasKey: false, model: DEFAULT_GEMINI_MODEL };
+  }
+  const raw = await chrome.storage.session.get(AI_SESSION_KEY);
+  const cfg = raw && raw[AI_SESSION_KEY];
+  return {
+    ok: true,
+    enabled: Boolean(cfg && cfg.enabled && cfg.apiKey),
+    hasKey: Boolean(cfg && cfg.apiKey),
+    model: String((cfg && cfg.model) || DEFAULT_GEMINI_MODEL)
+  };
+}
+
+async function handleAiIndex(msg, sender) {
+  if (!isAllowedSender(sender)) {
+    throw makeSwError('UNAUTHORIZED_SENDER', 'Unauthorized message sender.');
+  }
+  if (!msg || msg.consentAcknowledged !== true) {
+    throw makeSwError('AI_CONSENT_REQUIRED', 'Explicit per-run consent is required before sending link metadata to Gemini.');
+  }
+
+  const sessionStore = getSessionStore();
+  const stored = await sessionStore.get(AI_SESSION_KEY);
+  const aiCfg = stored && stored[AI_SESSION_KEY];
+  if (!aiCfg || aiCfg.enabled !== true) {
+    throw makeSwError('AI_DISABLED', 'Optional AI link indexing is disabled.');
+  }
+  const apiKey = typeof aiCfg.apiKey === 'string' ? aiCfg.apiKey.trim() : '';
+  if (!apiKey) {
+    throw makeSwError('AI_KEY_MISSING', 'No Gemini API key is present in chrome.storage.session.');
+  }
+
+  if (chrome.permissions && typeof chrome.permissions.contains === 'function') {
+    const granted = await chrome.permissions.contains({ origins: [GEMINI_AI_ORIGIN] });
+    if (!granted) {
+      throw makeSwError('AI_PERMISSION_MISSING', 'Optional host permission for generativelanguage.googleapis.com has not been granted.');
+    }
+  }
+
+  const items = Array.isArray(msg.items) ? msg.items : [];
+  if (!items.length) {
+    return { requestId: msg.requestId || null, results: [] };
+  }
+
+  const sanitizedItems = items.slice(0, 100).map((it, idx) => ({
+    id: String((it && it.id) !== undefined ? it.id : ('item-' + (idx + 1))),
+    text: String((it && it.text) || '').slice(0, 500)
+  }));
+
+  const safeModel = String(aiCfg.model || DEFAULT_GEMINI_MODEL).replace(/[^A-Za-z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
+  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(safeModel) + ':generateContent';
+  if (!isAllowedFetchUrl(endpoint)) {
+    throw makeSwError('UNTRUSTED_AI_ENDPOINT', 'Refused outbound AI request to non-allowlisted endpoint.');
+  }
+
+  const promptText = [
+    'Classify each link item into a short category and 1-sentence summary.',
+    'Return ONLY a JSON array of objects with keys: "id", "category", "summary".',
+    JSON.stringify(sanitizedItems)
+  ].join('\n');
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: promptText }] }],
+      generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+    })
+  });
+
+  const bodyText = await res.text();
+  if (!res.ok) {
+    throw makeSwError('AI_HTTP_ERROR', 'Gemini API returned HTTP ' + res.status);
+  }
+
+  let parsedPayload = null;
+  try { parsedPayload = bodyText ? JSON.parse(bodyText) : null; } catch (_) { parsedPayload = null; }
+  const candidateText = parsedPayload &&
+    Array.isArray(parsedPayload.candidates) &&
+    parsedPayload.candidates[0] &&
+    parsedPayload.candidates[0].content &&
+    Array.isArray(parsedPayload.candidates[0].content.parts) &&
+    parsedPayload.candidates[0].content.parts[0] &&
+    parsedPayload.candidates[0].content.parts[0].text;
+
+  let results = [];
+  if (typeof candidateText === 'string' && candidateText.trim()) {
+    try {
+      const candidateJson = JSON.parse(candidateText.trim());
+      if (Array.isArray(candidateJson)) results = candidateJson;
+      else if (candidateJson && Array.isArray(candidateJson.results)) results = candidateJson.results;
+    } catch (_) {
+      results = [];
+    }
+  } else if (Array.isArray(parsedPayload && parsedPayload.results)) {
+    results = parsedPayload.results;
+  }
+
+  return {
+    requestId: msg.requestId || null,
+    results
+  };
 }
 
 if (chrome.action && chrome.action.onClicked) chrome.action.onClicked.addListener((tab) => {
@@ -488,20 +787,38 @@ if (chrome.action && chrome.action.onClicked) chrome.action.onClicked.addListene
 });
 
 chrome.runtime.onConnect.addListener((port) => {
+  if (!isAllowedSender(port && port.sender)) {
+    try { port.disconnect(); } catch (_) { /* ignore */ }
+    return;
+  }
   if (port.name === 'dsx-export') handleExportPort(port);
   else if (port.name === 'dsx-auth') handleAuthPort(port);
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
+    if (!isAllowedSender(sender)) {
+      throw new Error('Unauthorized message sender.');
+    }
     switch (msg && msg.type) {
       case 'dsx:accounts': return listAccounts();
       case 'dsx:disconnect': return disconnect(msg.provider, msg.id);
       case 'dsx:open-options': chrome.runtime.openOptionsPage(); return { ok: true };
       case 'dsx:fetch': return fetchForContent(msg.url);
-      case 'dsx:list-eligible-tabs': return listEligibleTabs();
-      case 'dsx:activate-tabs': return activateTabs(msg.tabIds, msg.mode || 'show');
+      case 'dsx:list-eligible-tabs':
+        if (!isTrustedExtensionPageSender(sender)) throw makeSwError('FORBIDDEN_SENDER', 'Tab listing is restricted to trusted extension pages.');
+        return listEligibleTabs();
+      case 'dsx:activate-tabs':
+        if (!isTrustedExtensionPageSender(sender)) throw makeSwError('FORBIDDEN_SENDER', 'Tab activation is restricted to trusted extension pages.');
+        return activateTabs(msg.tabIds, msg.mode || 'show');
+      case 'dsx:register-platform':
+        if (!isTrustedExtensionPageSender(sender)) throw makeSwError('FORBIDDEN_SENDER', 'Platform registration is restricted to trusted extension pages.');
+        return registerPlatformContentScripts(msg);
+      case 'dsx:route-link': return routePlatformLink(msg.url);
       case 'dsx:open-project-link': return openProjectLinkImport(msg.url);
+      case 'dsx:ai-status': return getAiSessionStatus();
+      case 'dsx:ai-set-session-key': return setAiSessionConfig(msg, sender);
+      case 'dsx:ai-index': return handleAiIndex(msg, sender);
       default: return { error: 'Unknown message' };
     }
   })().then(sendResponse, (e) => sendResponse({ error: e && e.message ? e.message : String(e) }));
@@ -511,6 +828,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     exportToDrive, exportToGithub, getAccounts, saveAccounts, listAccounts, googleToken,
-    supportedPlatformForUrl, normalizeProjectShareUrl, listEligibleTabs, activateTabs, openProjectLinkImport
+    supportedPlatformForUrl, normalizeProjectShareUrl, listEligibleTabs, activateTabs,
+    openProjectLinkImport, routePlatformLink, registerPlatformContentScripts,
+    isAllowedSender, isAllowedFetchUrl, CONTENT_SCRIPT_FILES, DOC_LIMIT,
+    handleAiIndex, setAiSessionConfig, getAiSessionStatus, AI_SESSION_KEY
   };
 }

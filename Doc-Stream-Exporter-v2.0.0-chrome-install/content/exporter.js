@@ -1,4 +1,4 @@
-/* Export pipeline: gathers files, then saves locally or hands off to the background worker. */
+/* Export pipeline: gathers files, renders curated records, then saves locally or hands off to the background worker. */
 (function (g) {
   'use strict';
   const DSX = g.DSX;
@@ -152,6 +152,139 @@
       }
       port.postMessage({ op: 'run' });
     });
+  };
+
+  function renderBundleListText(bundles, links, fmt) {
+    const isMd = fmt === 'md';
+    const out = [];
+    if (isMd) {
+      out.push('# Curated Conversation Export');
+      out.push('');
+    } else {
+      out.push('CURATED CONVERSATION EXPORT');
+      out.push('='.repeat(72));
+      out.push('');
+    }
+
+    (Array.isArray(bundles) ? bundles : []).forEach((b, bIdx) => {
+      const title = String(b.conversationTitle || 'Conversation') + ' — Bundle ' + (b.bundleIndex || (bIdx + 1));
+      const labelStr = Array.isArray(b.labels) && b.labels.length ? (' [' + b.labels.join(', ') + ']') : '';
+      if (isMd) {
+        out.push('## ' + title + labelStr);
+        if (b.startTimestamp) out.push('_Start: ' + b.startTimestamp + (b.endTimestamp ? (' · End: ' + b.endTimestamp) : '') + '_');
+        if (b.note) out.push('> Note: ' + b.note);
+        out.push('');
+      } else {
+        out.push('[' + title + ']' + labelStr);
+        if (b.startTimestamp) out.push('Start: ' + b.startTimestamp + (b.endTimestamp ? (' | End: ' + b.endTimestamp) : ''));
+        if (b.note) out.push('Note: ' + b.note);
+        out.push('-'.repeat(60));
+      }
+
+      const msgs = Array.isArray(b.windowMessages) ? b.windowMessages : (Array.isArray(b.messages) ? b.messages : []);
+      msgs.forEach((m) => {
+        const who = String(m.author || (m.role === 'user' ? 'You' : 'Assistant'));
+        const ts = m.timestamp ? (' (' + m.timestamp + ')') : '';
+        if (isMd) {
+          out.push('### ' + who + ts);
+          out.push(String(m.text !== undefined ? m.text : (m.markdown || '')));
+          out.push('');
+        } else {
+          out.push(who + ts + ':');
+          out.push(String(m.text !== undefined ? m.text : (m.markdown || '')));
+          out.push('');
+        }
+      });
+    });
+
+    const linkArr = Array.isArray(links) ? links : [];
+    if (linkArr.length) {
+      if (isMd) {
+        out.push('## Curated Canonical Links (' + linkArr.length + ')');
+        out.push('');
+        linkArr.forEach((l) => {
+          const tags = Array.isArray(l.labels) && l.labels.length ? (' `[' + l.labels.join(', ') + ']`') : '';
+          const aiTag = l.aiCategory ? (' _(' + l.aiCategory + (l.aiSummary ? (': ' + l.aiSummary) : '') + ')_') : '';
+          const titlePrefix = Array.isArray(l.titles) && l.titles[0] ? (l.titles[0] + ' — ') : '';
+          out.push('- ' + titlePrefix + l.canonicalUrl + tags + aiTag);
+        });
+        out.push('');
+      } else {
+        out.push('CURATED CANONICAL LINKS (' + linkArr.length + ')');
+        out.push('-'.repeat(60));
+        linkArr.forEach((l) => {
+          const tags = Array.isArray(l.labels) && l.labels.length ? (' [' + l.labels.join(', ') + ']') : '';
+          const aiTag = l.aiCategory ? (' (' + l.aiCategory + (l.aiSummary ? (': ' + l.aiSummary) : '') + ')') : '';
+          const titlePrefix = Array.isArray(l.titles) && l.titles[0] ? (l.titles[0] + ' — ') : '';
+          out.push('* ' + titlePrefix + l.canonicalUrl + tags + aiTag);
+        });
+        out.push('');
+      }
+    }
+    return out.join('\n');
+  }
+
+  ex.renderCurated = function (recordsInput, fmt) {
+    const format = ['md', 'txt', 'json'].includes(String(fmt || '').toLowerCase())
+      ? String(fmt).toLowerCase()
+      : 'md';
+
+    let recSet = recordsInput;
+    if (!recSet || recSet.schema !== 'dsx.curated-records/1') {
+      if (!DSX.curate || typeof DSX.curate.toRecords !== 'function') {
+        throw new Error('DSX.curate is required to materialize raw records into curated output.');
+      }
+      const convs = Array.isArray(recSet) ? recSet : (recSet ? [recSet] : []);
+      const bundles = DSX.curate.bundle(convs);
+      const links = DSX.curate.extractLinks(convs);
+      recSet = DSX.curate.toRecords(bundles, links, convs);
+    }
+
+    const ext = format === 'json' ? 'json' : (format === 'md' ? 'md' : 'txt');
+    const primaryContent = format === 'json'
+      ? JSON.stringify({
+          schema: 'dsx.curated-primary/1',
+          automaticDeletion: false,
+          bundles: recSet.primary.bundles,
+          links: recSet.primary.links
+        }, null, 2)
+      : renderBundleListText(recSet.primary.bundles, recSet.primary.links, format);
+
+    const hasArchive = (recSet.archive.bundles && recSet.archive.bundles.length > 0) ||
+      (recSet.archive.links && recSet.archive.links.length > 0);
+    const archiveContent = hasArchive
+      ? (format === 'json'
+        ? JSON.stringify({
+            schema: 'dsx.curated-archive/1',
+            automaticDeletion: false,
+            bundles: recSet.archive.bundles,
+            links: recSet.archive.links
+          }, null, 2)
+        : renderBundleListText(recSet.archive.bundles, recSet.archive.links, format))
+      : null;
+
+    const manifestJson = JSON.stringify(recSet.manifest, null, 2);
+    const files = [
+      { name: 'curated-export.' + ext, text: primaryContent, data: DSX.encodeUtf8(primaryContent) },
+      { name: 'curation-manifest.json', text: manifestJson, data: DSX.encodeUtf8(manifestJson) }
+    ];
+    if (archiveContent !== null) {
+      files.push({
+        name: 'archive/archived-items.' + ext,
+        text: archiveContent,
+        data: DSX.encodeUtf8(archiveContent)
+      });
+    }
+
+    return {
+      format,
+      primaryText: primaryContent,
+      archiveText: archiveContent,
+      manifestJson,
+      manifest: recSet.manifest,
+      counts: recSet.counts,
+      files
+    };
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = DSX;

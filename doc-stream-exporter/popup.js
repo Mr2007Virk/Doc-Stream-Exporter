@@ -1,6 +1,55 @@
-/* Toolbar popup controller: deliberate single-tab, multi-tab, and Project-link activation. */
+/* Toolbar popup controller: deliberate single-tab, multi-tab, user-gesture optional
+ * host permission requests, multi-platform Project/Share/Conversation link routing,
+ * and optional user-gesture AI indexing permission + session key configuration. */
 (function (g) {
   'use strict';
+
+  if (typeof require === 'function' && (!g.DSX || !g.DSX.platforms)) {
+    try { require('./content/platforms.js'); } catch (_) { /* ignore */ }
+  }
+
+  const OPTIONAL_HOST_ORIGINS = {
+    'claude.ai': 'https://claude.ai/*',
+    'share.gemini.google': 'https://share.gemini.google/*',
+    'vertexaisearch.cloud.google.com': 'https://vertexaisearch.cloud.google.com/*',
+    'generativelanguage.googleapis.com': 'https://generativelanguage.googleapis.com/*'
+  };
+
+  function requiredOriginForUrl(rawUrl) {
+    if (g.DSX && g.DSX.platforms && typeof g.DSX.platforms.requiresOptionalPermission === 'function') {
+      if (!g.DSX.platforms.requiresOptionalPermission(rawUrl)) return null;
+      return g.DSX.platforms.originPatternForUrl(rawUrl);
+    }
+    try {
+      const u = new URL(String(rawUrl || '').trim());
+      if (u.protocol !== 'https:' || u.username || u.password || u.port) return null;
+      return OPTIONAL_HOST_ORIGINS[u.hostname.toLowerCase()] || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function requestOriginPermission(origins) {
+    const list = (Array.isArray(origins) ? origins : [origins]).filter(Boolean);
+    if (!list.length) return Promise.resolve(true);
+    if (!g.chrome || !chrome.permissions || typeof chrome.permissions.request !== 'function') {
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve, reject) => {
+      try {
+        const maybePromise = chrome.permissions.request({ origins: list }, (granted) => {
+          const err = chrome.runtime && chrome.runtime.lastError;
+          if (err) return reject(new Error(err.message));
+          resolve(!!granted);
+        });
+        if (maybePromise && typeof maybePromise.then === 'function') {
+          maybePromise.then((granted) => resolve(!!granted), reject);
+        }
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
 
   function rpc(msg) {
     return new Promise((resolve, reject) => {
@@ -10,6 +59,38 @@
         if (res && res.error) return reject(new Error(res.error));
         resolve(res || {});
       });
+    });
+  }
+
+  async function ensurePermissionAndRegister(urls) {
+    const origins = Array.from(new Set((Array.isArray(urls) ? urls : [urls]).map(requiredOriginForUrl).filter(Boolean)));
+    if (!origins.length) return true;
+    const granted = await requestOriginPermission(origins);
+    if (!granted) {
+      throw new Error('Permission was not granted for ' + origins.join(', ') + '.');
+    }
+    for (const origin of origins) {
+      if (origin !== OPTIONAL_HOST_ORIGINS['generativelanguage.googleapis.com']) {
+        await rpc({ type: 'dsx:register-platform', origins: [origin] });
+      }
+    }
+    return true;
+  }
+
+  // Strictly invoked inside a click user-gesture handler when opting into AI link indexing
+  async function requestAiIndexingOptIn(apiKey, opts) {
+    const options = opts || {};
+    const origin = OPTIONAL_HOST_ORIGINS['generativelanguage.googleapis.com'];
+    const granted = await requestOriginPermission([origin]);
+    if (!granted) {
+      throw new Error('Optional permission was not granted for ' + origin + '.');
+    }
+    return rpc({
+      type: 'dsx:ai-set-session-key',
+      enabled: true,
+      apiKey: String(apiKey || '').trim(),
+      model: options.model || 'gemini-2.0-flash',
+      persistOptIn: options.persistOptIn === true
     });
   }
 
@@ -32,25 +113,26 @@
 
     let activeEligibleTab = null;
     const checkboxes = [];
+    const tabById = new Map();
 
     try {
       const info = await rpc({ type: 'dsx:list-eligible-tabs' });
       const tabs = Array.isArray(info.tabs) ? info.tabs : [];
+      tabs.forEach((t) => tabById.set(Number(t.id), t));
       activeEligibleTab = tabs.find((t) => t.active && t.currentWindow) || null;
-
       if (activeEligibleTab) {
         currentInfo.textContent = 'Current tab (' + activeEligibleTab.platform + '): ' + activeEligibleTab.title;
         openCurrent.disabled = false;
         hideCurrent.disabled = false;
       } else {
-        currentInfo.textContent = 'Current tab is not a ChatGPT or Gemini page. Pick an eligible tab below or open a Project link.';
+        currentInfo.textContent = 'Current tab is not a supported AI chat page. Pick an eligible tab below or open a Project / share link.';
       }
 
       tabList.replaceChildren();
       if (!tabs.length) {
         const empty = doc.createElement('div');
         empty.className = 'sub';
-        empty.textContent = 'No open ChatGPT or Gemini tabs detected.';
+        empty.textContent = 'No open ChatGPT, Claude, or Gemini tabs detected.';
         tabList.appendChild(empty);
         activateSelBtn.disabled = true;
         selectAllBtn.disabled = true;
@@ -78,6 +160,7 @@
     openCurrent.addEventListener('click', async () => {
       if (!activeEligibleTab) return;
       try {
+        await ensurePermissionAndRegister([activeEligibleTab.url]);
         await rpc({ type: 'dsx:activate-tabs', tabIds: [activeEligibleTab.id], mode: 'show' });
         setStatus('Opened exporter on current tab.');
       } catch (err) { setStatus(err.message, true); }
@@ -100,6 +183,8 @@
       const ids = checkboxes.filter((cb) => cb.checked).map((cb) => Number(cb.value));
       if (!ids.length) { setStatus('Select at least one eligible tab.', true); return; }
       try {
+        const urls = ids.map((id) => (tabById.get(id) && tabById.get(id).url) || '').filter(Boolean);
+        await ensurePermissionAndRegister(urls);
         const res = await rpc({ type: 'dsx:activate-tabs', tabIds: ids, mode: 'show' });
         setStatus('Activated exporter in ' + (res.activatedCount || ids.length) + ' tab(s).');
       } catch (err) { setStatus(err.message, true); }
@@ -109,14 +194,29 @@
       const raw = (urlInput.value || '').trim();
       if (!raw) { setStatus('Paste a ChatGPT Project or share link first.', true); return; }
       try {
-        const res = await rpc({ type: 'dsx:open-project-link', url: raw });
-        setStatus('Opening project link for access discovery (' + res.normalizedUrl + ')…');
+        await ensurePermissionAndRegister([raw]);
+        const res = await rpc({ type: 'dsx:route-link', url: raw });
+        setStatus('Opening link for access discovery (' + res.normalizedUrl + ')…');
       } catch (err) { setStatus(err.message, true); }
     });
 
     settingsBtn.addEventListener('click', () => {
       rpc({ type: 'dsx:open-options' }).catch((err) => setStatus(err.message, true));
     });
+
+    const aiBtn = doc.getElementById('btn-enable-ai');
+    const aiKeyInput = doc.getElementById('ai-session-key');
+    if (aiBtn) {
+      aiBtn.addEventListener('click', async () => {
+        const keyVal = aiKeyInput ? String(aiKeyInput.value || '').trim() : '';
+        if (!keyVal) { setStatus('Enter a Gemini API key for this browser session first.', true); return; }
+        try {
+          await requestAiIndexingOptIn(keyVal, { persistOptIn: false });
+          if (aiKeyInput) aiKeyInput.value = '';
+          setStatus('Enabled session-only AI link indexing (stored in chrome.storage.session only).');
+        } catch (err) { setStatus(err.message, true); }
+      });
+    }
   }
 
   if (typeof document !== 'undefined' && document.getElementById && document.getElementById('btn-open-current')) {
@@ -124,6 +224,6 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { initPopup };
+    module.exports = { initPopup, requiredOriginForUrl, requestOriginPermission, requestAiIndexingOptIn };
   }
 })(globalThis);

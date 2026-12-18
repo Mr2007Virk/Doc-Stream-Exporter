@@ -34,7 +34,7 @@ For setup, configuration, feature details, and development commands, open the [f
 
 - **Full Verification Dossier:** [`docs/proof/ACHIEVEMENT_PROOF.md`](docs/proof/ACHIEVEMENT_PROOF.md)
 - **Recorded Vercel Labs (`agent-desktop` + `agent-browser`) CLI Ledger:** [`docs/proof/VERCEL_LABS_USAGE_LOG.md`](docs/proof/VERCEL_LABS_USAGE_LOG.md)
-- **128/128 Automated Tests Passing (`v2.0.5`)** + **Real Unpacked MV3 Extension Tested on X11 Desktop** + **100% SHA-256 Baseline Attachment Parity**.
+- **185/185 Automated Tests Passing (`v2.1.0`)** + **Real Unpacked MV3 Extension Tested on X11 Desktop** + **100% SHA-256 Baseline Attachment Parity**.
 
 ![Walkthrough](docs/proof/00_end_to_end_simulation_walkthrough.gif)
 
@@ -46,12 +46,19 @@ For setup, configuration, feature details, and development commands, open the [f
 |:---:|:---:|
 | ![Complete](docs/proof/03_chatgpt_collection_complete.png) | ![Gemini](docs/proof/04_gemini_archive_review_verified.png) |
 
-### `v2.0.5` Mock-Page Verification in Real Chromium (Chrome 160)
+### `v2.1.0` Mock-Page Verification in Real Chromium (Chrome 160)
 
-- **Automated Test Suite (`v2.0.5`):** `128/128` passing (`0` failed, `0` high vulnerabilities, `100%` source/install parity).
+- **Automated Test Suite (`v2.1.0`):** `185/185` passing (`0` failed, `0` high vulnerabilities, `100%` source/install parity).
 - **Full Layer 4 Report (including initial S7 harness navigation race + re-run):** [`docs/proof/v2.0.5/LAYER4_VERIFICATION_REPORT.md`](docs/proof/v2.0.5/LAYER4_VERIFICATION_REPORT.md)
 - *Note: All automated Layer 4 results and screenshots are **mock-page verification in real Chromium (Chrome 160)** against locally routed mock HTML pages, not live ChatGPT or Gemini.*
 
 | Blocked Start on Unexported Queue (Mock Page, Real Chromium — Chrome 160) | Progress-Card `Cancelling…` (Mock Page, Real Chromium — Chrome 160) |
 |---|---|
 | ![Blocked Start — mock-page verification in real Chromium (Chrome 160)](docs/proof/v2.0.5/verify_02_blocked_unexported_mock.png) | ![Progress Card Cancelling — mock-page verification in real Chromium (Chrome 160)](docs/proof/v2.0.5/verify_04_progress_cancelling_mock.png) |
+
+## What's New in v2.1.0 (185/185 Verified Tests)
+
+- **Multi-Platform Capture (`dsx.normalized/1`):** Supports **ChatGPT** (chats, Projects, shares), **Claude** (`claude.ai/chat/*` & `/project/*` via strict browser-session API with Artifacts v1/v2 & `files_v2`, plus `/share/*`), **Consumer Gemini** (`gemini.google.com` & `share.gemini.google`), and **Gemini Enterprise** (`vertexaisearch.cloud.google.com` nested Shadow-DOM).
+- **Single-Tab Resumable API Queue (`P.runApi`):** Collects Claude Project conversations from a single tab with `600-899 ms` pacing, `Retry-After` handling, and structured pause recovery (`AUTH`, `RATE_LIMIT`, `ORG_FORBIDDEN`, `NETWORK`, `STORAGE`).
+- **Pre-Export ChatCurate Studio & Offline Importers:** Adaptive/time/size message bundling, `0 / +-1 / +-2 / bundle` keyword & canonical-link sieving, local **WhatsApp `.txt`** and **Claude `.json`** file importers, and non-destructive `include / archive / exclude` dispositions (zero remote deletes).
+- **Session-Isolated Optional AI Link Indexing:** Optional Gemini link categorization using `chrome.storage.session` (`TRUSTED_CONTEXTS`), `x-goog-api-key` headers, user-gesture host permission (`generativelanguage.googleapis.com`), and mandatory per-run consent.
