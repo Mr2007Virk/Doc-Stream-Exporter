@@ -8,7 +8,7 @@
   N.SCHEMA = 'dsx.normalized/1';
   N.ADAPTER_VERSION = '2.1.0';
 
-  const VALID_PLATFORMS = new Set(['chatgpt', 'claude', 'gemini', 'gemini-enterprise', 'import']);
+  const VALID_PLATFORMS = new Set(['chatgpt', 'claude', 'gemini', 'gemini-enterprise', 'google-ai-mode', 'import']);
   const VALID_ROLES = new Set(['user', 'assistant', 'tool', 'system', 'participant']);
   const VALID_BLOCK_TYPES = new Set(['text', 'code', 'tool_use', 'tool_result', 'thinking', 'artifact-ref', 'unknown']);
   const SPEAKER_PREFIX_RE = /^(You|ChatGPT|Claude|Gemini|Gemini Enterprise|Assistant|System|Tool|Participant)(\s*\[Alternate branch\])?:\s*\n+/i;
@@ -26,7 +26,7 @@
   function normalizePlatform(rawPlatform, classified) {
     const candidate = String(rawPlatform || (classified && classified.platform) || '').trim().toLowerCase();
     if (VALID_PLATFORMS.has(candidate)) return candidate;
-    if (candidate === 'gemini enterprise' || candidate === 'vertex') return 'gemini-enterprise';
+    if (candidate === 'gemini enterprise' || candidate === 'vertex') return 'gemini-enterprise', 'google-ai-mode';
     return 'import';
   }
 
@@ -71,7 +71,7 @@
     if (role === 'participant') return 'Participant';
     if (platform === 'claude') return 'Claude';
     if (platform === 'gemini') return 'Gemini';
-    if (platform === 'gemini-enterprise') return 'Gemini Enterprise';
+    if (platform === 'gemini-enterprise', 'google-ai-mode') return 'Gemini Enterprise';
     if (platform === 'chatgpt') return 'ChatGPT';
     return 'Assistant';
   }

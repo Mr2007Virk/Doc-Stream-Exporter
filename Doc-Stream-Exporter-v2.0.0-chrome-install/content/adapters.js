@@ -1092,6 +1092,665 @@
     }
   };
 
+  
+  /* ---------- Slice 5 (v2.1.1): DOM-Only Google Search AI Mode Adapter ---------- */
+  function makeAiModeError(message, code) {
+    const err = new Error(message);
+    err.code = code;
+    return err;
+  }
+
+  // Pure client-side URL unwrapping for Google redirect links (/url?q=..., /url?url=..., /goto?url=...)
+  // ZERO outbound fetch() calls; strictly allows http:/https: and rejects javascript:/data:/vbscript:/internal oshop.
+  function unwrapGoogleRedirectClientOnly(rawHref, baseHref) {
+    if (!rawHref || typeof rawHref !== 'string') return null;
+    const trimmed = rawHref.trim();
+    if (!trimmed || trimmed === '#' || /^(?:javascript|data|vbscript|blob|file):/i.test(trimmed)) {
+      return null;
+    }
+    let u;
+    try {
+      u = new URL(trimmed, baseHref || 'https://www.google.com');
+    } catch (_) {
+      return null;
+    }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+
+    const host = u.hostname.toLowerCase();
+    const isGoogleHost = /^(?:www\.)?google\.com$/i.test(host);
+    if (isGoogleHost) {
+      const lowerPath = u.pathname.toLowerCase();
+      if (lowerPath === '/url' || lowerPath === '/goto') {
+        const target = u.searchParams.get('url') || u.searchParams.get('q');
+        if (!target) return null;
+        let inner;
+        try {
+          inner = new URL(target.trim());
+        } catch (_) {
+          return null;
+        }
+        if (inner.protocol !== 'https:' && inner.protocol !== 'http:') return null;
+        if (inner.username || inner.password) return null;
+        return inner.href;
+      }
+      if (
+        lowerPath === '/search' ||
+        lowerPath === '/webhp' ||
+        lowerPath === '/search-personalization/' ||
+        lowerPath.startsWith('/travel/') ||
+        lowerPath === '/finance'
+      ) {
+        return null;
+      }
+    }
+    if (
+      /^(?:accounts|policies|myactivity|ogs)\.google\.com$/i.test(host) ||
+      (host === 'support.google.com' && /\/(websearch|legal|chrome)\b/i.test(u.pathname))
+    ) {
+      return null;
+    }
+    if (u.username || u.password) return null;
+    return u.href;
+  }
+
+  function detectAiModeChallenge(doc, href) {
+    const rawHref = String(href || (doc && doc.location && doc.location.href) || '');
+    try {
+      const u = new URL(rawHref);
+      if (/^\/sorry\b/i.test(u.pathname)) return true;
+    } catch (_) { /* ignore */ }
+    if (!doc || typeof doc.querySelector !== 'function') return false;
+    return Boolean(doc.querySelector(
+      '#captcha-form, form[action*="/sorry/"], iframe[src*="/sorry/"], iframe[src*="recaptcha/api2"], [id*="captcha-box" i]'
+    ));
+  }
+
+  function detectAiModeAuthLoss(doc, href) {
+    if (typeof DSX.detectGoogleAuthLoss === 'function') {
+      if (DSX.detectGoogleAuthLoss(doc, href)) return true;
+    }
+    const rawHref = String(href || (doc && doc.location && doc.location.href) || '');
+    try {
+      const u = new URL(rawHref);
+      if (/^accounts\.google\.com$/i.test(u.hostname)) return true;
+    } catch (_) { /* ignore */ }
+    if (!doc || typeof doc.querySelector !== 'function') return false;
+    const signInAnchor = doc.querySelector(
+      'a[href*="accounts.google.com/ServiceLogin"], a[href*="accounts.google.com/v3/signin"]'
+    );
+    if (signInAnchor && !doc.querySelector('[data-xid="aim-mars-turn-root"], [data-scope-id="turn"]')) {
+      return true;
+    }
+    return false;
+  }
+
+  function queryDeepSafe(root, selector) {
+    if (DSX.scanner && typeof DSX.scanner.querySelectorAllDeep === 'function') {
+      return DSX.scanner.querySelectorAllDeep(root, selector);
+    }
+    return root && typeof root.querySelectorAll === 'function'
+      ? Array.from(root.querySelectorAll(selector))
+      : [];
+  }
+
+  function isElementHiddenOrNoise(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return true;
+    if (el.hasAttribute('data-skip-highlighting') || el.hasAttribute('data-ignore-copy')) return true;
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+    if (role === 'region' && aria === 'feedback') return true;
+    if (role === 'dialog') return true;
+    const cls = typeof el.className === 'string' ? el.className : '';
+    if (/\b(Z3UdVc|RVppL|HvurC|DBd2Wb|iMHp6c)\b/.test(cls)) return true;
+    return false;
+  }
+
+  function serializeTableMarkdown(tableEl, baseHref, citationsOut, widgetsOut) {
+    const rows = Array.from(tableEl.querySelectorAll('tr'));
+    if (!rows.length) return '';
+    const matrix = rows.map((tr) =>
+      Array.from(tr.querySelectorAll(':scope > th, :scope > td')).map((cell) => {
+        const md = serializeRichNode(cell, baseHref, citationsOut, widgetsOut)
+          .replace(/\r?\n+/g, ' <br> ')
+          .replace(/\|/g, '\\|')
+          .replace(/\s+/g, ' ')
+          .trim();
+        return md;
+      })
+    ).filter((r) => r.length > 0);
+    if (!matrix.length) return '';
+    const colCount = Math.max(...matrix.map((r) => r.length));
+    const padRow = (r) => {
+      const copy = r.slice();
+      while (copy.length < colCount) copy.push('');
+      return '| ' + copy.join(' | ') + ' |';
+    };
+    const out = [padRow(matrix[0]), '| ' + Array.from({ length: colCount }, () => '---').join(' | ') + ' |'];
+    for (let i = 1; i < matrix.length; i++) out.push(padRow(matrix[i]));
+    return '\n\n' + out.join('\n') + '\n\n';
+  }
+
+  const MD_FENCE = '\x60\x60\x60';
+
+  function serializeRichNode(node, baseHref, citationsOut, widgetsOut) {
+    if (!node) return '';
+    if (node.nodeType === 3) {
+      return String(node.nodeValue || '').replace(/\u2060/g, '');
+    }
+    if (node.nodeType !== 1) return '';
+    if (isElementHiddenOrNoise(node)) return '';
+
+    const tag = node.tagName.toUpperCase();
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'SVG' || tag === 'NOSCRIPT' || tag === 'BUTTON' || tag === 'TEXTAREA') {
+      return '';
+    }
+    if (tag === 'BR') return '\n';
+    if (tag === 'HR') return '\n\n---\n\n';
+
+    const cls = typeof node.className === 'string' ? node.className : '';
+
+    // Fenced code block (.aiModeUiCodeBlock__Container or standalone PRE)
+    if (cls.includes('aiModeUiCodeBlock__Container') || tag === 'PRE') {
+      const langEl = cls.includes('aiModeUiCodeBlock__Container') ? node.querySelector('.GlO4G') : null;
+      const lang = langEl ? String(langEl.textContent || '').trim().toLowerCase() : '';
+      const preEl = tag === 'PRE' ? node : (node.querySelector('pre') || node);
+      const codeText = String(preEl.textContent || '').replace(/\r\n?/g, '\n').trimEnd();
+      return '\n\n' + MD_FENCE + lang + '\n' + codeText + '\n' + MD_FENCE + '\n\n';
+    }
+
+    if (tag === 'CODE') {
+      const t = String(node.textContent || '').trim();
+      return t ? ('\x60' + t + '\x60') : '';
+    }
+
+    if (tag === 'TABLE') {
+      return serializeTableMarkdown(node, baseHref, citationsOut, widgetsOut);
+    }
+
+    // Unserializable interactive widgets / carousels / product viewer cards
+    if (cls.includes('qsvdT') || cls.includes('xrOenc') || node.getAttribute('data-link-behavior') === 'nocobrowse') {
+      if (tag === 'A' && cls.includes('SmjhRb')) {
+        const chipLabel = Array.from(node.childNodes)
+          .filter((c) => !(c.nodeType === 1 && String(c.id || '').startsWith('pvlink-desc-')))
+          .map((c) => String(c.textContent || ''))
+          .join('')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (widgetsOut) widgetsOut.push('Product viewer (' + (chipLabel || 'Shopping item') + ')');
+        return chipLabel ? (chipLabel + ' [Widget omitted: Product viewer]') : '[Widget omitted: Product viewer]';
+      }
+      const ytLink = node.querySelector && node.querySelector('a[href*="youtube.com"], a[href*="youtu.be"]');
+      if (ytLink && citationsOut) {
+        const cleanYt = unwrapGoogleRedirectClientOnly(ytLink.getAttribute('href'), baseHref);
+        const ytTitleEl = node.querySelector('.Pcfhk') || ytLink;
+        const ytTitle = String((ytTitleEl && ytTitleEl.textContent) || ytLink.getAttribute('aria-label') || 'Video').trim();
+        if (cleanYt) citationsOut.push({ url: cleanYt, title: ytTitle });
+      }
+      const widgetText = String(node.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!widgetText) {
+        const ariaLabel = String(node.getAttribute('aria-label') || 'Interactive card').trim();
+        if (widgetsOut) widgetsOut.push(ariaLabel);
+        return '\n\n[Widget omitted: ' + ariaLabel + ']\n\n';
+      }
+    }
+
+    // Inline citation chip wrapper (.WBgIic / .DHPVt)
+    if (cls.includes('WBgIic') || cls.includes('DHPVt')) {
+      const anchors = Array.from(node.querySelectorAll('a[href]'));
+      anchors.forEach((a) => {
+        const unwrapped = unwrapGoogleRedirectClientOnly(a.getAttribute('href'), baseHref);
+        if (unwrapped && citationsOut) {
+          const title = String(a.getAttribute('aria-label') || a.textContent || '').trim();
+          citationsOut.push({ url: unwrapped, title });
+        }
+      });
+      return '';
+    }
+
+    // Standard anchor link
+    if (tag === 'A' && node.hasAttribute('href')) {
+      const rawHref = node.getAttribute('href');
+      const unwrapped = unwrapGoogleRedirectClientOnly(rawHref, baseHref);
+      const linkText = Array.from(node.childNodes)
+        .map((c) => serializeRichNode(c, baseHref, citationsOut, widgetsOut))
+        .join('')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const label = linkText || String(node.getAttribute('aria-label') || '').trim();
+      if (unwrapped) {
+        if (citationsOut) citationsOut.push({ url: unwrapped, title: label });
+        return label ? ('[' + label + '](' + unwrapped + ')') : unwrapped;
+      }
+      return linkText;
+    }
+
+    const isRoleHeading = node.getAttribute('role') === 'heading' && cls.includes('ZLzG0d');
+    if (/^H[1-6]$/.test(tag) || isRoleHeading) {
+      const level = /^H([1-6])$/.test(tag) ? Number(RegExp.$1) : 3;
+      const hText = Array.from(node.childNodes)
+        .map((c) => serializeRichNode(c, baseHref, citationsOut, widgetsOut))
+        .join('')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!hText) return '';
+      return '\n\n' + '#'.repeat(Math.min(6, Math.max(2, level))) + ' ' + hText + '\n\n';
+    }
+
+    if (tag === 'UL' || tag === 'OL') {
+      const items = Array.from(node.querySelectorAll(':scope > li'));
+      const lines = [];
+      items.forEach((li) => {
+        const itemText = Array.from(li.childNodes)
+          .map((c) => serializeRichNode(c, baseHref, citationsOut, widgetsOut))
+          .join('')
+          .replace(/[ \t]+\n/g, '\n')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+        if (!itemText) return;
+        const bullet = tag === 'OL' ? ((lines.length + 1) + '. ') : '- ';
+        lines.push(bullet + itemText.replace(/\n/g, '\n  '));
+      });
+      return lines.length ? ('\n\n' + lines.join('\n') + '\n\n') : '';
+    }
+
+    const inner = Array.from(node.childNodes)
+      .map((c) => serializeRichNode(c, baseHref, citationsOut, widgetsOut))
+      .join('');
+
+    if (tag === 'STRONG' || tag === 'B') {
+      const trimmed = inner.trim();
+      return trimmed ? (' **' + trimmed + '** ') : '';
+    }
+    if (tag === 'EM' || tag === 'I') {
+      const trimmed = inner.trim();
+      return trimmed ? (' *' + trimmed + '* ') : '';
+    }
+    if (tag === 'P' || cls.includes('n6owBd')) {
+      const trimmed = inner.replace(/[ \t]+/g, ' ').trim();
+      return trimmed ? ('\n\n' + trimmed + '\n\n') : '';
+    }
+    return inner;
+  }
+
+  function cleanMarkdownSpacing(md) {
+    return String(md || '')
+      .replace(/[ \t]+([.,;:!?])/g, '$1')
+      .replace(/\(\s+/g, '(')
+      .replace(/\s+\)/g, ')')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\n[ \t]+/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  function isAiModeStreaming(doc) {
+    if (!doc || typeof doc.querySelector !== 'function') return false;
+    const stopBtns = queryDeepSafe(doc, 'button[data-xid="ljhwxf"][aria-label="Stop"], button[aria-label="Stop"]');
+    for (let i = 0; i < stopBtns.length; i++) {
+      const b = stopBtns[i];
+      const cls = typeof b.className === 'string' ? b.className : '';
+      if (!cls.includes('Z3UdVc') && !b.disabled && b.getAttribute('aria-hidden') !== 'true') {
+        return true;
+      }
+    }
+    const incompleteTurns = queryDeepSafe(doc, 'div.CKgc1d[data-scope-id="turn"]:not([data-complete="true"])');
+    return incompleteTurns.length > 0;
+  }
+
+  function extractPromptTextFromTurn(turnNode, wrapperNode) {
+    const scopes = [turnNode, wrapperNode].filter(Boolean);
+    for (let i = 0; i < scopes.length; i++) {
+      const scope = scopes[i];
+      const y5 = scope.querySelector && scope.querySelector('[jsname="y5v2y"]');
+      if (y5 && String(y5.textContent || '').trim()) {
+        return String(y5.textContent || '').trim();
+      }
+      const h2 = scope.querySelector && scope.querySelector('h2.iMqumd');
+      if (h2 && /^You said:\s*/i.test(String(h2.textContent || ''))) {
+        return String(h2.textContent || '').replace(/^You said:\s*/i, '').trim();
+      }
+    }
+    const h3 = turnNode && turnNode.querySelector && turnNode.querySelector('h3.iMqumd');
+    if (h3 && /^AI Mode reply for\s+/i.test(String(h3.textContent || ''))) {
+      return String(h3.textContent || '').replace(/^AI Mode reply for\s+/i, '').trim();
+    }
+    return '';
+  }
+
+  function extractTurnDateIsoOrRaw(turnNode, wrapperNode) {
+    const scopes = [turnNode, wrapperNode].filter(Boolean);
+    for (let i = 0; i < scopes.length; i++) {
+      const dEl = scopes[i].querySelector && scopes[i].querySelector('.kwdzO');
+      if (dEl && String(dEl.textContent || '').trim()) {
+        const raw = String(dEl.textContent || '').trim();
+        const ms = Date.parse(raw + ' UTC');
+        return Number.isNaN(ms) ? raw : new Date(ms).toISOString();
+      }
+    }
+    return null;
+  }
+
+  function collectAiModeSnapshot(doc, href) {
+    const rawHref = String(href || (doc && doc.location && doc.location.href) || 'https://www.google.com/search?udm=50');
+    const turnEls = queryDeepSafe(doc, 'div.CKgc1d[data-scope-id="turn"]');
+    const warnings = [];
+    const attachments = [];
+    const messages = [];
+    let msgSeq = 0;
+
+    turnEls.forEach((turnEl, idx) => {
+      const wrapper = turnEl.closest ? turnEl.closest('div.tonYlb[jsname="RH7zg"]') : null;
+      const promptText = extractPromptTextFromTurn(turnEl, wrapper);
+      const turnTs = extractTurnDateIsoOrRaw(turnEl, wrapper);
+
+      const promptScope = (wrapper && wrapper.querySelector('.ilZyRc')) || (turnEl.querySelector && turnEl.querySelector('.ilZyRc'));
+      const msgAttIds = [];
+      if (promptScope) {
+        const promptImgs = Array.from(promptScope.querySelectorAll('img[src]'));
+        promptImgs.forEach((img, imgIdx) => {
+          const src = String(img.getAttribute('src') || '');
+          if (!src) return;
+          const attId = 'aim-att-' + (idx + 1) + '-' + (imgIdx + 1);
+          const isData = src.startsWith('data:');
+          if (!isData && !src.startsWith('https://')) {
+            warnings.push('Turn ' + (idx + 1) + ' prompt image was lazy-loaded or blocked and recorded as metadata.');
+          }
+          attachments.push({
+            id: attId,
+            name: String(img.getAttribute('alt') || ('prompt-image-' + (imgIdx + 1) + '.png')),
+            mime: 'image/png',
+            url: isData ? '' : src,
+            source: 'google-ai-mode'
+          });
+          msgAttIds.push(attId);
+        });
+      }
+
+      if (promptText) {
+        msgSeq += 1;
+        messages.push({
+          id: 'aim-u-' + (idx + 1),
+          order: msgSeq,
+          role: 'user',
+          author: 'You',
+          timestamp: turnTs,
+          markdown: promptText,
+          blocks: [{ type: 'text', text: promptText }],
+          attachmentIds: msgAttIds,
+          artifactIds: []
+        });
+      }
+
+      const mainCol = (turnEl.querySelector && turnEl.querySelector('[data-container-id="main-col"][jsname="KFl8ub"]')) ||
+        (turnEl.querySelector && turnEl.querySelector('[data-container-id="main-col"]')) ||
+        (turnEl.querySelector && turnEl.querySelector('[data-subtree="aimc"]'));
+
+      const citations = [];
+      const omittedWidgets = [];
+      let replyMd = mainCol ? cleanMarkdownSpacing(serializeRichNode(mainCol, rawHref, citations, omittedWidgets)) : '';
+
+      const rhsScope = (turnEl.querySelector && turnEl.querySelector('[data-container-id="rhs-col"]')) ||
+        (turnEl.parentElement && turnEl.parentElement.querySelector && turnEl.parentElement.querySelector('[data-container-id="rhs-col"]')) ||
+        (wrapper && wrapper.querySelector && wrapper.querySelector('[data-container-id="rhs-col"]'));
+      if (rhsScope) {
+        Array.from(rhsScope.querySelectorAll('a[href]')).forEach((a) => {
+          const cleanUrl = unwrapGoogleRedirectClientOnly(a.getAttribute('href'), rawHref);
+          if (cleanUrl) {
+            const label = String(a.getAttribute('aria-label') || a.textContent || '').trim();
+            citations.push({ url: cleanUrl, title: label });
+          }
+        });
+      }
+
+      const seenUrls = new Set();
+      const uniqueCitations = [];
+      citations.forEach((c) => {
+        if (!c.url || seenUrls.has(c.url)) return;
+        seenUrls.add(c.url);
+        uniqueCitations.push(c);
+      });
+
+      if (uniqueCitations.length > 0) {
+        const citeLines = uniqueCitations.map((c) =>
+          '- ' + (c.title ? ('[' + c.title.replace(/[\[\]]/g, '') + '](' + c.url + ')') : c.url)
+        );
+        replyMd = (replyMd ? (replyMd + '\n\n') : '') + '### Sources\n' + citeLines.join('\n');
+      }
+
+      if (omittedWidgets.length > 0) {
+        warnings.push('Turn ' + (idx + 1) + ' omitted ' + omittedWidgets.length + ' interactive widget(s): ' + omittedWidgets.slice(0, 3).join('; '));
+      }
+
+      if (replyMd) {
+        msgSeq += 1;
+        messages.push({
+          id: 'aim-a-' + (idx + 1),
+          order: msgSeq,
+          role: 'assistant',
+          author: 'Google AI Mode',
+          timestamp: turnTs,
+          markdown: replyMd,
+          blocks: [{ type: 'text', text: replyMd }],
+          citations: uniqueCitations,
+          attachmentIds: [],
+          artifactIds: []
+        });
+      }
+    });
+
+    const titleAttrEl = doc && doc.querySelector && doc.querySelector('[data-session-thread-title]');
+    let title = titleAttrEl ? String(titleAttrEl.getAttribute('data-session-thread-title') || '').trim() : '';
+    if (!title && doc && doc.querySelector) {
+      const h1 = doc.querySelector('h1.iMqumd, h1.UR8mme');
+      const h1Text = h1 ? String(h1.textContent || '').replace(/^AI Mode conversation:?\s*/i, '').trim() : '';
+      if (h1Text) title = h1Text;
+    }
+    if (!title && messages[0] && messages[0].role === 'user') {
+      title = messages[0].markdown.slice(0, 80);
+    }
+    if (!title) title = 'Google AI Mode Conversation';
+
+    const domIdEl = doc && doc.querySelector && doc.querySelector('[data-session-thread-id]');
+    const domThreadId = domIdEl ? String(domIdEl.getAttribute('data-session-thread-id') || '').trim() : '';
+
+    return {
+      title,
+      domThreadId,
+      turnCount: turnEls.length,
+      messages,
+      attachments,
+      warnings,
+      textSignature: messages.map((m) => m.role + ':' + m.markdown.length + ':' + m.markdown.slice(-32)).join('|')
+    };
+  }
+
+  const googleAiMode = {
+    id: 'google-ai-mode',
+    label: 'Google AI Mode',
+    captureMode: 'dom',
+    navigationRequired: true,
+
+    matches(customUrl) {
+      const href = String(customUrl || (typeof location !== 'undefined' && location.href) || '');
+      if (!DSX.platforms || typeof DSX.platforms.classify !== 'function') return false;
+      const c = DSX.platforms.classify(href);
+      return Boolean(c && c.platform === 'google-ai-mode');
+    },
+
+    isSharePage(customUrl) {
+      const href = String(customUrl || (typeof location !== 'undefined' && location.href) || '');
+      if (!DSX.platforms || typeof DSX.platforms.classify !== 'function') return false;
+      const c = DSX.platforms.classify(href);
+      return Boolean(c && c.platform === 'google-ai-mode' && c.kind === 'share');
+    },
+
+    getConversationId(customUrl) {
+      const href = String(customUrl || (typeof location !== 'undefined' && location.href) || '');
+      if (!DSX.platforms || typeof DSX.platforms.classify !== 'function') return null;
+      const c = DSX.platforms.classify(href);
+      return c && c.platform === 'google-ai-mode' ? c.id : null;
+    },
+
+    discover(doc, customUrl) {
+      const rootDoc = doc || (typeof document !== 'undefined' ? document : null);
+      const href = String(customUrl || (typeof location !== 'undefined' && location.href) || '');
+      if (!this.matches(href)) return [];
+      const snap = rootDoc ? collectAiModeSnapshot(rootDoc, href) : null;
+      if (!snap || !snap.messages.length) return [];
+      const resolved = DSX.platforms.resolveGoogleAiModeKey(
+        href,
+        snap.messages[0] ? snap.messages[0].markdown : '',
+        snap.domThreadId
+      );
+      if (!resolved) return [];
+      return [{
+        url: resolved.url,
+        title: snap.title,
+        section: 'Active Thread',
+        platform: 'google-ai-mode'
+      }];
+    },
+
+    installSpaGate(callbacks) {
+      const cb = callbacks || {};
+      const win = cb.window || (typeof window !== 'undefined' ? window : null);
+      if (!win || !win.history || win.__dsxAiModeSpaHooked) return null;
+      win.__dsxAiModeSpaHooked = true;
+
+      let wasActive = this.matches(win.location && win.location.href);
+      const evaluate = () => {
+        const nowActive = this.matches(win.location && win.location.href);
+        if (nowActive && !wasActive) {
+          wasActive = true;
+          if (typeof cb.onEnter === 'function') cb.onEnter(win.location.href);
+        } else if (!nowActive && wasActive) {
+          wasActive = false;
+          if (typeof cb.onLeave === 'function') cb.onLeave(win.location.href);
+        }
+      };
+
+      const wrapHistory = (method) => {
+        const orig = win.history[method];
+        if (typeof orig !== 'function') return;
+        win.history[method] = function () {
+          const ret = orig.apply(this, arguments);
+          evaluate();
+          return ret;
+        };
+      };
+      wrapHistory('pushState');
+      wrapHistory('replaceState');
+      if (typeof win.addEventListener === 'function') {
+        win.addEventListener('popstate', evaluate);
+      }
+      return { evaluate, isActive: () => wasActive };
+    },
+
+    unwrapRedirectUrl: unwrapGoogleRedirectClientOnly,
+
+    async captureConversation(opts) {
+      const options = opts || {};
+      const doc = options.document || (typeof document !== 'undefined' ? document : null);
+      const href = String(options.url || (doc && doc.location && doc.location.href) || (typeof location !== 'undefined' && location.href) || '');
+      const pollMs = Number.isFinite(options.pollIntervalMs) ? Math.max(5, options.pollIntervalMs) : 250;
+      const maxWaitMs = Number.isFinite(options.timeoutMs) ? Math.max(20, options.timeoutMs) : 12000;
+      const requiredStablePolls = Number.isFinite(options.stablePolls) ? Math.max(2, options.stablePolls) : 3;
+      const signal = options.signal || null;
+      const shouldStop = typeof options.shouldStop === 'function' ? options.shouldStop : (() => false);
+
+      const checkAbort = () => {
+        if ((signal && signal.aborted) || shouldStop()) {
+          throw makeAiModeError('Google AI Mode capture cancelled.', 'ABORTED');
+        }
+      };
+
+      checkAbort();
+      if (detectAiModeChallenge(doc, href)) {
+        throw makeAiModeError('Google Search presented a CAPTCHA or unusual-traffic challenge; solve it in the tab and retry.', 'CHALLENGE');
+      }
+      if (detectAiModeAuthLoss(doc, href)) {
+        throw makeAiModeError('Google account session signed out or expired; sign back in on the tab and resume.', 'AUTH');
+      }
+      if (!this.matches(href)) {
+        throw makeAiModeError('Current URL is not an active Google Search AI Mode thread.', 'UNSUPPORTED_PATH');
+      }
+
+      const deadline = Date.now() + maxWaitMs;
+      let stableCount = 0;
+      let prevSig = null;
+      let lastSnap = collectAiModeSnapshot(doc, href);
+      let settled = false;
+
+      while (true) {
+        checkAbort();
+        if (detectAiModeChallenge(doc, href)) {
+          throw makeAiModeError('Google Search presented a CAPTCHA or unusual-traffic challenge; solve it in the tab and retry.', 'CHALLENGE');
+        }
+        if (detectAiModeAuthLoss(doc, href)) {
+          throw makeAiModeError('Google account session signed out or expired; sign back in on the tab and resume.', 'AUTH');
+        }
+
+        const streaming = isAiModeStreaming(doc);
+        lastSnap = collectAiModeSnapshot(doc, href);
+        const curSig = lastSnap.turnCount + '::' + lastSnap.textSignature;
+
+        if (!streaming && prevSig !== null && curSig === prevSig) {
+          stableCount += 1;
+          if (stableCount >= requiredStablePolls - 1) {
+            settled = true;
+            break;
+          }
+        } else {
+          stableCount = 0;
+          prevSig = !streaming ? curSig : null;
+        }
+
+        if (Date.now() >= deadline) {
+          settled = false;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, pollMs));
+      }
+
+      const warnings = lastSnap.warnings.slice();
+      if (!settled) {
+        warnings.push('Response may be truncated (stream did not settle); refresh and retry');
+      }
+
+      const firstPrompt = lastSnap.messages[0] ? lastSnap.messages[0].markdown : '';
+      const keyInfo = DSX.platforms.resolveGoogleAiModeKey(href, firstPrompt, lastSnap.domThreadId);
+      if (keyInfo && keyInfo.synthetic && keyInfo.warning) {
+        warnings.push(keyInfo.warning);
+      }
+
+      const classified = DSX.platforms.classify(keyInfo ? keyInfo.url : href);
+      const firstDated = lastSnap.messages.find((m) => m.timestamp && /^\d{4}-\d{2}-\d{2}T/.test(m.timestamp));
+
+      return DSX.normalize.conversation({
+        title: lastSnap.title,
+        createdAt: firstDated ? firstDated.timestamp : null,
+        updatedAt: firstDated ? firstDated.timestamp : null,
+        capturedAt: new Date().toISOString(),
+        messages: lastSnap.messages,
+        attachments: lastSnap.attachments,
+        artifacts: [],
+        capture: {
+          method: 'dom',
+          complete: settled,
+          warnings
+        }
+      }, {
+        platform: 'google-ai-mode',
+        kind: (classified && classified.kind === 'share') ? 'share' : 'live',
+        method: 'dom',
+        url: keyInfo ? keyInfo.url : href,
+        conversationId: keyInfo ? keyInfo.conversationId : (classified && classified.id) || null,
+        title: lastSnap.title
+      });
+    }
+  };
+
   /* ---------- claudeDomFallback (Approved Waiver Strictly ONLY for claude.ai/share/{uuid}) ---------- */
   const claudeDomFallback = {
     id: 'claudeDomFallback',
@@ -1330,6 +1989,7 @@
     chatgpt,
     claude,
     claudeDomFallback,
+    googleAiMode,
     gemini,
     geminiShare,
     geminiEnterprise,
@@ -1337,7 +1997,8 @@
   };
 
   DSX.getAdapter = function (customUrl) {
-    if (claudeDomFallback.matches(customUrl)) return claudeDomFallback;
+    if (googleAiMode.matches(customUrl)) return googleAiMode;
+      if (claudeDomFallback.matches(customUrl)) return claudeDomFallback;
     if (claude.matches(customUrl)) return claude;
     if (chatgpt.matches && (!customUrl ? chatgpt.matches() : /(^|\.)chatgpt\.com$|(^|\.)chat\.openai\.com$/i.test(new URL(customUrl).hostname))) return chatgpt;
     if (geminiShare.matches(customUrl)) return geminiShare;
