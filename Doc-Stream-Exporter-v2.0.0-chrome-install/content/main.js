@@ -1,6 +1,11 @@
 /* Bootstrap: single-conversation export and visible-page / single-tab API project collection. */
 (function (g) {
   'use strict';
+  let dsxMainBooted = false;
+  function bootDsxMain() {
+    if (dsxMainBooted) return;
+    dsxMainBooted = true;
+
   const DSX = g.DSX;
   if (g.__dsxInstalled) return;
   g.__dsxInstalled = true;
@@ -43,6 +48,10 @@
   }
 
   async function captureFullConversation(root, progress) {
+    const activeAdapter = typeof DSX.getAdapter === 'function' ? DSX.getAdapter() : null;
+    if (activeAdapter && activeAdapter.id === 'google-ai-mode' && typeof activeAdapter.captureConversation === 'function') {
+      return activeAdapter.captureConversation({ shouldStop: () => projectCancelRequested });
+    }
     const currentUrl = (g.location && g.location.href) || '';
     if (typeof DSX.detectGoogleAuthLoss === 'function' && /(gemini\.google|vertexaisearch\.cloud\.google\.com|accounts\.google\.com)/i.test((g.location && g.location.hostname) || '')) {
       DSX.detectGoogleAuthLoss({ root, url: currentUrl });
@@ -176,7 +185,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
-  const PLATFORM_LABELS = { chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', 'gemini-enterprise': 'Gemini Enterprise' };
+  const PLATFORM_LABELS = { chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', 'gemini-enterprise': 'Gemini Enterprise', 'google-ai-mode': 'Google AI Mode' };
 
   function platformIdsFor(state, records) {
     const ids = new Set();
@@ -895,5 +904,44 @@
     checkPendingProjectImport().catch(() => {});
     refreshCollectionButtons();
     continueProjectCollection().catch((error) => DSX.ui.toast('Could not resume project collection: ' + error.message, 8000));
+  }
+
+  }
+
+  function setAiModeUiMounted(active) {
+    const rootDsx = globalThis.DSX || {};
+    if (active) {
+      if (!dsxMainBooted) {
+        bootDsxMain();
+      } else if (rootDsx.ui && typeof rootDsx.ui.mount === 'function' && (!rootDsx.ui.host || !document.documentElement.contains(rootDsx.ui.host))) {
+        if (rootDsx.ui.host) {
+          document.documentElement.appendChild(rootDsx.ui.host);
+        } else {
+          rootDsx.ui.mount();
+        }
+      }
+    } else if (rootDsx.ui && rootDsx.ui.host) {
+      try { rootDsx.ui.host.remove(); } catch (_) { /* ignore */ }
+    }
+  }
+
+  const rootDsx = globalThis.DSX || {};
+  const isGoogleSearchHost = typeof location !== 'undefined' && /^(?:www\.)?google\.com$/i.test(location.hostname || '');
+  if (!isGoogleSearchHost) {
+    bootDsxMain();
+  } else {
+    const isInitialAiMode = Boolean(
+      rootDsx.platforms && typeof rootDsx.platforms.classify === 'function' &&
+      (rootDsx.platforms.classify(location.href) || {}).platform === 'google-ai-mode'
+    );
+    if (rootDsx.adapters && rootDsx.adapters.googleAiMode && typeof rootDsx.adapters.googleAiMode.installSpaGate === 'function') {
+      rootDsx.adapters.googleAiMode.installSpaGate({
+        onEnter: () => setAiModeUiMounted(true),
+        onLeave: () => setAiModeUiMounted(false)
+      });
+    }
+    if (isInitialAiMode) {
+      bootDsxMain();
+    }
   }
 })(globalThis);

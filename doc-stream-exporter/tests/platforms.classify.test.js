@@ -450,3 +450,61 @@ test('Slice 1: popup.js requests optional host permission during user gesture be
     dom.window.close();
   }
 });
+
+
+test('Slice 5: DSX.platforms.classify Google Search AI Mode positive matrix (12 cases + #dsx-turn= collision guard)', () => {
+  delete require.cache[require.resolve('../content/platforms.js')];
+  require('../content/platforms.js');
+  const P = globalThis.DSX.platforms;
+
+  const positives = [
+    ['https://www.google.com/search?udm=50', 'landing', null, 'https://www.google.com/search?udm=50'],
+    ['https://www.google.com/search?udm=50&aep=11', 'landing', null, 'https://www.google.com/search?udm=50'],
+    ['https://google.com/search?udm=50&ved=2ahUKE&sxsrf=AKL5', 'landing', null, 'https://www.google.com/search?udm=50'],
+    ['https://www.google.com/search?udm=50&q=Compare+Python+and+JS&aep=11', 'landing', null, 'https://www.google.com/search?udm=50&q=Compare+Python+and+JS'],
+    ['https://www.google.com/search?udm=50&arv=1&q=Deep+reasoning', 'landing', null, 'https://www.google.com/search?udm=50&q=Deep+reasoning&arv=1'],
+    ['https://www.google.com/search?aep=11&q=Compare&mtid=DpEka-mUJomnhvcPwI6o6AE&mstk=AUtExf&csuir=1&udm=50', 'conversation', 'DpEka-mUJomnhvcPwI6o6AE', 'https://www.google.com/search?udm=50&mtid=DpEka-mUJomnhvcPwI6o6AE'],
+    ['https://www.google.com/search?udm=50&atvm=2&sxsrf=AKL&ved=0CB&mstk=AUt&mtid=5q_Xav3HNI-VhvcPoOiv4Ao&csuir=1&aep=26&q=most+iconic', 'conversation', '5q_Xav3HNI-VhvcPoOiv4Ao', 'https://www.google.com/search?udm=50&mtid=5q_Xav3HNI-VhvcPoOiv4Ao'],
+    ['https://www.google.com/ai', 'landing', null, 'https://www.google.com/ai'],
+    ['https://google.com/aimode/', 'landing', null, 'https://www.google.com/aimode'],
+    ['https://www.google.com/ai?mtid=TqAja5CBJaO4seMP5ZHNsQc&ved=abc', 'conversation', 'TqAja5CBJaO4seMP5ZHNsQc', 'https://www.google.com/ai?mtid=TqAja5CBJaO4seMP5ZHNsQc'],
+    ['https://www.google.com/ai/share/sh_AbCdEf123456', 'share', 'sh_AbCdEf123456', 'https://www.google.com/ai/share/sh_AbCdEf123456'],
+    ['https://www.google.com/search?udm=50&ved=xyz#dsx-turn=0123456789ab', 'conversation', 'turn-0123456789ab', 'https://www.google.com/search?udm=50#dsx-turn=0123456789ab']
+  ];
+
+  for (const [raw, expKind, expId, expCanon] of positives) {
+    const res = P.classify(raw);
+    assert.ok(res, 'Expected positive classification for: ' + raw);
+    assert.equal(res.platform, 'google-ai-mode');
+    assert.equal(res.kind, expKind);
+    assert.equal(res.id, expId);
+    assert.equal(res.canonicalUrl, expCanon);
+    assert.equal(P.requiresOptionalPermission(raw), true);
+    assert.equal(P.originPatternForUrl(raw), 'https://www.google.com/*');
+  }
+});
+
+test('Slice 5: DSX.platforms.classify Google Search AI Mode negative matrix rejects non-AI Search, udm!=50, maps, shopping, traversal & HTTP (14 cases)', () => {
+  const P = globalThis.DSX.platforms;
+  const negatives = [
+    'https://www.google.com/',
+    'https://www.google.com/webhp?hl=en',
+    'https://www.google.com/search?q=regular+google+search',
+    'https://www.google.com/search?udm=2&q=images',
+    'https://www.google.com/search?udm=7&q=videos',
+    'https://www.google.com/search?udm=14&q=web',
+    'https://www.google.com/search?udm=28&q=shopping',
+    'https://www.google.com/search?udm=500&q=invalid',
+    'https://www.google.com/search?q=udm=50',
+    'https://www.google.com/search?udm=50&ibp=oshop&q=s25+ultra',
+    'https://www.google.com/search?udm=50&tbm=nws&q=news',
+    'https://maps.google.com/maps?udm=50&q=coffee',
+    'https://www.google.com/maps?udm=50&q=coffee',
+    'http://www.google.com/search?udm=50'
+  ];
+
+  for (const bad of negatives) {
+    assert.equal(P.classify(bad), null, 'Expected null for negative URL: ' + bad);
+    assert.equal(P.detectHostPlatform(bad), null, 'Expected detectHostPlatform null for: ' + bad);
+  }
+});

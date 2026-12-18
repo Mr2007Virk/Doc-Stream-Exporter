@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Doc Stream Exporter",
-  "version": "2.1.0",
-  "description": "Export ChatGPT and Gemini chats with attachments as documents or ZIPs locally, to Google Drive, or to GitHub.",
+  "version": "2.1.2",
+  "description": "Export & curate ChatGPT, Claude, Gemini & Google AI Mode chats with files locally, to Google Drive, or to GitHub.",
   "permissions": [
     "storage",
     "identity",
@@ -27,7 +27,8 @@
     "https://claude.ai/*",
     "https://share.gemini.google/*",
     "https://vertexaisearch.cloud.google.com/*",
-    "https://generativelanguage.googleapis.com/*"
+    "https://generativelanguage.googleapis.com/*",
+    "https://www.google.com/*"
   ],
   "background": {
     "service_worker": "background.js"
