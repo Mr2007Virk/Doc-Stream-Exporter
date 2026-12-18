@@ -149,10 +149,10 @@ test('Slice 4.2: DSX.importers WhatsApp .txt & Claude .json round-trip into DSX.
 test('Slice 4.3: SW dsx:ai-index security boundary, session-only key isolation, Drive <= 900,000 chunking, and GitHub regression', async () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(manifest.version, '2.1.0');
-  assert.equal(pkg.version, '2.1.0');
+  assert.equal(manifest.version, '2.1.1');
+  assert.equal(pkg.version, '2.1.1');
   assert.equal(manifest.host_permissions.length, 12);
-  assert.equal(manifest.optional_host_permissions.length, 4);
+  assert.equal(manifest.optional_host_permissions.length, 5);
 
   const localStore = {
     dsx_settings: { googleClientId: 'gid', githubClientId: 'ghid' },

@@ -387,6 +387,17 @@ function isAllowedSender(sender) {
   const senderUrl = sender.url || (sender.tab && sender.tab.url) || '';
   if (!senderUrl) return !sender.tab;
   if (String(senderUrl).startsWith('chrome-extension://')) return true;
+  try {
+    const su = new URL(String(senderUrl));
+    if (/^(?:www\.)?google\.com$/i.test(su.hostname)) {
+      const c = DSX && DSX.platforms && typeof DSX.platforms.classify === 'function'
+        ? DSX.platforms.classify(senderUrl)
+        : null;
+      return Boolean(c && c.platform === 'google-ai-mode');
+    }
+  } catch (_) {
+    return false;
+  }
   return supportedPlatformForUrl(senderUrl) !== null;
 }
 
@@ -397,7 +408,7 @@ async function runExport(job, files, progress) {
 }
 
 async function fetchForContent(url) {
-  if (!isAllowedFetchUrl(url)) {
+  if (!isAllowedFetchUrl(url) || /^generativelanguage\.googleapis\.com$/i.test(new URL(url).hostname)) {
     throw new Error('Refused background fetch for untrusted or non-HTTPS URL.');
   }
   const res = await fetch(url, { credentials: 'include' });
@@ -475,10 +486,11 @@ async function registerPlatformContentScripts(target) {
     return { ok: true, registered: false, static: true };
   }
   const matches = Array.from(spec.matches);
+  const permOrigins = Array.from(spec.origins || matches);
   if (chrome.permissions && typeof chrome.permissions.contains === 'function') {
-    const granted = await chrome.permissions.contains({ origins: matches });
+    const granted = await chrome.permissions.contains({ origins: permOrigins });
     if (!granted) {
-      throw new Error('Host permission not granted for ' + matches.join(', '));
+      throw new Error('Host permission not granted for ' + permOrigins.join(', '));
     }
   }
   if (!chrome.scripting || typeof chrome.scripting.registerContentScripts !== 'function') {
@@ -489,7 +501,8 @@ async function registerPlatformContentScripts(target) {
     matches,
     js: CONTENT_SCRIPT_FILES.slice(),
     runAt: 'document_idle',
-    allFrames: false
+    allFrames: false,
+    ...(spec.persistAcrossSessions ? { persistAcrossSessions: true } : {})
   };
   let alreadyRegistered = false;
   if (typeof chrome.scripting.getRegisteredContentScripts === 'function') {
@@ -641,7 +654,6 @@ async function setAiSessionConfig(msg, sender) {
   const apiKey = typeof (msg && msg.apiKey) === 'string' ? msg.apiKey.trim() : '';
   const enabled = Boolean(msg && msg.enabled && apiKey);
   const model = String((msg && msg.model) || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
-  const persistOptIn = Boolean(msg && msg.persistOptIn === true);
 
   if (!apiKey) {
     await sessionStore.remove(AI_SESSION_KEY);
@@ -660,15 +672,12 @@ async function setAiSessionConfig(msg, sender) {
     }
   });
 
-  if (persistOptIn && chrome.storage && chrome.storage.local) {
-    await chrome.storage.local.set({
-      [AI_PERSISTED_LOCAL_KEY]: { enabled, apiKey, model, persistedOptIn: true }
-    });
-  } else if (chrome.storage && chrome.storage.local) {
+  // Security invariant: Gemini API key is NEVER written to chrome.storage.local or sync; clear any legacy key.
+  if (chrome.storage && chrome.storage.local) {
     await chrome.storage.local.remove(AI_PERSISTED_LOCAL_KEY);
   }
 
-  return { ok: true, enabled, hasKey: true, model, persisted: persistOptIn };
+  return { ok: true, enabled, hasKey: true, model, persisted: false };
 }
 
 async function getAiSessionStatus() {
@@ -721,7 +730,8 @@ async function handleAiIndex(msg, sender) {
     text: String((it && it.text) || '').slice(0, 500)
   }));
 
-  const safeModel = String(aiCfg.model || DEFAULT_GEMINI_MODEL).replace(/[^A-Za-z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
+  const rawModel = String(aiCfg.model || DEFAULT_GEMINI_MODEL).trim();
+  const safeModel = /^gemini-[A-Za-z0-9._-]+$/.test(rawModel) ? rawModel : DEFAULT_GEMINI_MODEL;
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(safeModel) + ':generateContent';
   if (!isAllowedFetchUrl(endpoint)) {
     throw makeSwError('UNTRUSTED_AI_ENDPOINT', 'Refused outbound AI request to non-allowlisted endpoint.');

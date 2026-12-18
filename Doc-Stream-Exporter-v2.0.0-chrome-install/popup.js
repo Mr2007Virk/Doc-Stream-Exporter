@@ -12,7 +12,8 @@
     'claude.ai': 'https://claude.ai/*',
     'share.gemini.google': 'https://share.gemini.google/*',
     'vertexaisearch.cloud.google.com': 'https://vertexaisearch.cloud.google.com/*',
-    'generativelanguage.googleapis.com': 'https://generativelanguage.googleapis.com/*'
+    'generativelanguage.googleapis.com': 'https://generativelanguage.googleapis.com/*',
+    'www.google.com': 'https://www.google.com/*'
   };
 
   function requiredOriginForUrl(rawUrl) {
@@ -70,11 +71,23 @@
       throw new Error('Permission was not granted for ' + origins.join(', ') + '.');
     }
     for (const origin of origins) {
-      if (origin !== OPTIONAL_HOST_ORIGINS['generativelanguage.googleapis.com']) {
+      if (origin === OPTIONAL_HOST_ORIGINS['www.google.com']) {
+        await rpc({ type: 'dsx:register-platform', platform: 'google-ai-mode' });
+      } else if (origin !== OPTIONAL_HOST_ORIGINS['generativelanguage.googleapis.com']) {
         await rpc({ type: 'dsx:register-platform', origins: [origin] });
       }
     }
     return true;
+  }
+
+  // Strictly invoked inside a click user-gesture handler to grant www.google.com/* and register dsx-google-ai-mode
+  async function enableGoogleAiMode() {
+    const origin = OPTIONAL_HOST_ORIGINS['www.google.com'];
+    const granted = await requestOriginPermission([origin]);
+    if (!granted) {
+      throw new Error('Optional permission was not granted for ' + origin + '.');
+    }
+    return rpc({ type: 'dsx:register-platform', platform: 'google-ai-mode' });
   }
 
   // Strictly invoked inside a click user-gesture handler when opting into AI link indexing
@@ -204,6 +217,16 @@
       rpc({ type: 'dsx:open-options' }).catch((err) => setStatus(err.message, true));
     });
 
+    const googleAiBtn = doc.getElementById('btn-enable-google-ai');
+    if (googleAiBtn) {
+      googleAiBtn.addEventListener('click', async () => {
+        try {
+          await enableGoogleAiMode();
+          setStatus('Enabled Google Search AI Mode (registered path-scoped content scripts).');
+        } catch (err) { setStatus(err.message, true); }
+      });
+    }
+
     const aiBtn = doc.getElementById('btn-enable-ai');
     const aiKeyInput = doc.getElementById('ai-session-key');
     if (aiBtn) {
@@ -224,6 +247,6 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { initPopup, requiredOriginForUrl, requestOriginPermission, requestAiIndexingOptIn };
+    module.exports = { initPopup, requiredOriginForUrl, requestOriginPermission, requestAiIndexingOptIn, enableGoogleAiMode };
   }
 })(globalThis);

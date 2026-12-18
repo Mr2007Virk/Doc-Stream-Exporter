@@ -304,5 +304,226 @@
     return null;
   };
 
+
+  /* ---------------- Slice 5 (v2.1.1): Google Search AI Mode (DOM-Only) ---------------- */
+  const AIMODE_ORIGIN = 'https://www.google.com/*';
+  const AIMODE_MATCHES = Object.freeze([
+    'https://www.google.com/search*',
+    'https://www.google.com/ai*',
+    'https://www.google.com/aimode*'
+  ]);
+  const AIMODE_SAFE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+  const AIMODE_SYNTH_HASH_RE = /^#dsx-turn=([0-9a-f]{8,24})$/i;
+
+  // Volatile / rotating Google Search & AimThreadsService params stripped per Step 0 audit
+  const AIMODE_VOLATILE_PARAMS = new Set([
+    'sca_esv', 'sxsrf', 'ntc', 'cs', 'sa', 'ved', 'biw', 'bih', 'dpr', 'zs',
+    'aep', 'atvm', 'csuir', 'mstk', 'ei', 'oq', 'gs_lp', 'sclient', 'source',
+    'sourceid', 'prmd', 'ictx', 'hl', 'gl', 'ie', 'oe', 'uact'
+  ]);
+
+  function shortTurnHashHex(firstTurnText) {
+    const norm = String(firstTurnText || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    for (let i = 0; i < norm.length; i++) {
+      const code = norm.charCodeAt(i);
+      h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ (code + (i & 0xff)), 0x85ebca6b) >>> 0;
+    }
+    return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(4, '0').slice(0, 4);
+  }
+
+  function classifyGoogleAiModeUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return null;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || /[\\\0]|%(?:2e|2f|5c|00)/i.test(trimmed)) return null;
+    let u;
+    try { u = new URL(trimmed); } catch (_) { return null; }
+    if (u.protocol !== 'https:' || u.username || u.password || u.port) return null;
+
+    const host = u.hostname.toLowerCase();
+    if (host !== 'www.google.com' && host !== 'google.com') return null;
+    if (/\/\/+/.test(u.pathname)) return null;
+
+    const segs = u.pathname.split('/').filter(Boolean);
+    for (let i = 0; i < segs.length; i++) {
+      if (segs[i] === '.' || segs[i] === '..') return null;
+    }
+    const cleanPath = '/' + segs.join('/');
+    const lowerPath = cleanPath.toLowerCase();
+
+    const rawMtid = u.searchParams.get('mtid');
+    const validMtid = rawMtid && AIMODE_SAFE_ID_RE.test(rawMtid) ? rawMtid : null;
+    const hashMatch = u.hash ? AIMODE_SYNTH_HASH_RE.exec(u.hash) : null;
+    const synthHash = hashMatch ? hashMatch[1].toLowerCase() : null;
+
+    // 1. /search requires STRICT searchParams.get('udm') === '50' (rejects missing udm, udm=2/7/28/500, q=udm=50, Shopping ibp=oshop, tbm=*)
+    if (lowerPath === '/search') {
+      if (u.searchParams.get('udm') !== '50') return null;
+      if (u.searchParams.get('ibp') || u.searchParams.get('tbm')) return null;
+
+      const canonParams = new URLSearchParams();
+      canonParams.set('udm', '50');
+      if (validMtid) canonParams.set('mtid', validMtid);
+      const qVal = u.searchParams.get('q');
+      if (!validMtid && qVal && qVal.trim()) {
+        canonParams.set('q', qVal.trim());
+      }
+      if (u.searchParams.get('arv') === '1') {
+        canonParams.set('arv', '1');
+      }
+
+      const id = validMtid || (synthHash ? ('turn-' + synthHash) : null);
+      const kind = id ? 'conversation' : 'landing';
+      const hashSuffix = (!validMtid && synthHash) ? ('#dsx-turn=' + synthHash) : '';
+      return {
+        platform: 'google-ai-mode',
+        kind,
+        id,
+        accountIndex: null,
+        hasStableThreadId: Boolean(validMtid),
+        canonicalUrl: 'https://www.google.com/search?' + canonParams.toString() + hashSuffix
+      };
+    }
+
+    // 2. /ai, /aimode, or /ai/share/<id> | /aimode/share/<id>
+    const aiMatch = cleanPath.match(/^\/(ai|aimode)(?:\/share\/([A-Za-z0-9_-]{6,64}))?$/i);
+    if (aiMatch) {
+      const rootSeg = aiMatch[1].toLowerCase();
+      const shareId = aiMatch[2] || null;
+      if (shareId) {
+        return {
+          platform: 'google-ai-mode',
+          kind: 'share',
+          id: shareId,
+          accountIndex: null,
+          hasStableThreadId: true,
+          canonicalUrl: 'https://www.google.com/' + rootSeg + '/share/' + shareId
+        };
+      }
+      const canonParams = new URLSearchParams();
+      if (validMtid) canonParams.set('mtid', validMtid);
+      const qs = canonParams.toString();
+      const id = validMtid || (synthHash ? ('turn-' + synthHash) : null);
+      const hashSuffix = (!validMtid && synthHash) ? ('#dsx-turn=' + synthHash) : '';
+      return {
+        platform: 'google-ai-mode',
+        kind: id ? 'conversation' : 'landing',
+        id,
+        accountIndex: null,
+        hasStableThreadId: Boolean(validMtid),
+        canonicalUrl: 'https://www.google.com/' + rootSeg + (qs ? ('?' + qs) : '') + hashSuffix
+      };
+    }
+
+    return null;
+  }
+
+  const baseClassify = P.classify;
+  P.classify = function (rawUrl) {
+    const hit = baseClassify ? baseClassify.call(P, rawUrl) : null;
+    if (hit) return hit;
+    return classifyGoogleAiModeUrl(rawUrl);
+  };
+
+  const baseDetectHost = P.detectHostPlatform;
+  P.detectHostPlatform = function (rawUrl) {
+    const hit = baseDetectHost ? baseDetectHost.call(P, rawUrl) : null;
+    if (hit) return hit;
+    // CRITICAL: Never match www.google.com by hostname alone; strictly require classify()?.platform === 'google-ai-mode'
+    const aiHit = classifyGoogleAiModeUrl(rawUrl);
+    return aiHit && aiHit.platform === 'google-ai-mode' ? 'Google AI Mode' : null;
+  };
+
+  const baseReqOpt = P.requiresOptionalPermission;
+  P.requiresOptionalPermission = function (rawUrl) {
+    if (baseReqOpt && baseReqOpt.call(P, rawUrl)) return true;
+    const aiHit = classifyGoogleAiModeUrl(rawUrl);
+    return Boolean(aiHit && aiHit.platform === 'google-ai-mode');
+  };
+
+  const baseOriginPattern = P.originPatternForUrl;
+  P.originPatternForUrl = function (rawUrl) {
+    const hit = baseOriginPattern ? baseOriginPattern.call(P, rawUrl) : null;
+    if (hit) return hit;
+    const aiHit = classifyGoogleAiModeUrl(rawUrl);
+    return aiHit && aiHit.platform === 'google-ai-mode' ? AIMODE_ORIGIN : null;
+  };
+
+  const baseScriptSpec = P.scriptSpecForTarget;
+  P.scriptSpecForTarget = function (target) {
+    const t = target || {};
+    if (t.platform === 'google-ai-mode') {
+      return {
+        id: 'dsx-google-ai-mode',
+        platform: 'google-ai-mode',
+        matches: AIMODE_MATCHES.slice(),
+        origins: [AIMODE_ORIGIN],
+        persistAcrossSessions: true
+      };
+    }
+    if (Array.isArray(t.origins) && t.origins.some((o) => /^https:\/\/(?:www\.)?google\.com\//i.test(String(o || '')))) {
+      return {
+        id: 'dsx-google-ai-mode',
+        platform: 'google-ai-mode',
+        matches: AIMODE_MATCHES.slice(),
+        origins: [AIMODE_ORIGIN],
+        persistAcrossSessions: true
+      };
+    }
+    if (t.url) {
+      const aiHit = classifyGoogleAiModeUrl(t.url);
+      if (aiHit && aiHit.platform === 'google-ai-mode') {
+        return {
+          id: 'dsx-google-ai-mode',
+          platform: 'google-ai-mode',
+          matches: AIMODE_MATCHES.slice(),
+          origins: [AIMODE_ORIGIN],
+          persistAcrossSessions: true
+        };
+      }
+    }
+    return baseScriptSpec ? baseScriptSpec.call(P, target) : null;
+  };
+
+  // IndexedDB keyPath: 'url' collision guard when no stable mtid exists in the URL
+  P.resolveGoogleAiModeKey = function (rawUrl, firstTurnText, domThreadId) {
+    const classified = classifyGoogleAiModeUrl(rawUrl);
+    if (!classified) return null;
+    const cleanDomId = domThreadId && AIMODE_SAFE_ID_RE.test(String(domThreadId).trim())
+      ? String(domThreadId).trim()
+      : null;
+    if (classified.hasStableThreadId) {
+      return {
+        url: classified.canonicalUrl,
+        conversationId: classified.id,
+        synthetic: false,
+        warning: null
+      };
+    }
+    if (cleanDomId) {
+      const u = new URL(classified.canonicalUrl);
+      u.hash = '';
+      u.searchParams.delete('q');
+      u.searchParams.set('mtid', cleanDomId);
+      return {
+        url: u.toString(),
+        conversationId: cleanDomId,
+        synthetic: false,
+        warning: null
+      };
+    }
+    const turnHash = shortTurnHashHex(firstTurnText || 'empty-ai-mode-turn');
+    const baseNoHash = classified.canonicalUrl.split('#')[0];
+    return {
+      url: baseNoHash + '#dsx-turn=' + turnHash,
+      conversationId: 'turn-' + turnHash,
+      synthetic: true,
+      warning: 'Synthetic URL key (no thread ID in URL)'
+    };
+  };
+  P.AIMODE_VOLATILE_PARAMS = AIMODE_VOLATILE_PARAMS;
+
   if (typeof module !== 'undefined' && module.exports) module.exports = DSX;
 })(globalThis);

@@ -77,3 +77,33 @@
 ## Post-Claude Adversarial Fuzz & Security Seal (`v2.1.0`)
 - Sealed all 5 fuzz/audit edge cases (`C.canonicalizeUrl` fixed-point idempotency + outer paren unwrap, fail-closed `isAllowedSender` + popup-only RPC split + `activateTabs` tab URL check, `.txt` link header typo, ambiguous WhatsApp DMY warning + accurate Curation Studio retention copy, and `README.md` `docs/proof/v2.0.5/` paths + `v2.1.0` feature overview).
 - Added permanent `Slice 4.14` (20,000-iteration fuzzer + security & `makeZip` throw probes) -> `185/185` passing (`0` failed, `0` skipped).
+
+## Slice 5 (v2.1.1) — Step 0 Live Google AI Mode Fixture Audit
+- **Inspected Real Browser Snapshots (3 Uploaded JSON Fixtures):**
+  1. `dsx-aimode-step0-conversation-2026-12-18T01-47-06.json` — Empty zero-state (`https://www.google.com/search?udm=50&aep=11`, `0` shadow hosts, `[data-xid="aim-zero-state"]`, `[data-xid="threads-list-root"]`).
+  2. `dsx-aimode-step0-conversation-2026-12-18T01-50-11.json` — Live 3-turn thread (`?aep=11&q=...&mtid=DpEka-mUJomnhvcPwI6o6AE&mstk=...&csuir=1&udm=50`, Markdown table `table.nOQsj`, fenced Python block `.aiModeUiCodeBlock__Container`, inline citations `a.gQWhZ` / `a.PMDqCb`, RHS source cards `a.vIWmYe`).
+  3. `dsx-aimode-step0-conversation-2026-12-18T01-51-55.json` — History-reopened 10-turn thread (`?udm=50&atvm=2&sxsrf=...&ved=...&mstk=...&mtid=5q_Xav3HNI-VhvcPoOiv4Ao&csuir=1&aep=26&q=...`, per-turn date `div.kwdzO`, 2 tables, direct HTTPS citation URLs).
+- **Verified URL & DOM Ground-Truth Contracts:**
+  - **Stable Thread ID Param:** `mtid` (`23`-char base64url token matching `div[data-session-thread-id]` and sidebar `button.qqMZif[data-thread-id]`).
+  - **Volatile Params Stripped:** `sca_esv`, `sxsrf`, `ntc`, `cs`, `sa`, `ved`, `biw`, `bih`, `dpr`, `zs`, `aep`, `atvm`, `csuir`, `mstk`, `ei`, `oq`, `gs_lp`, `sclient`, `source`, `sourceid`, `prmd`, `ictx`, `hl`, `gl`, `ie`, `oe`, `uact`.
+  - **Turn Selectors (Dual-Layout):** `[data-xid="aim-mars-turn-root"]` -> live turns wrap prompt (`span[jsname="y5v2y"]` / `h2.iMqumd`) + reply (`div.CKgc1d[data-scope-id="turn"]`) inside `div.tonYlb[jsname="RH7zg"]`, while history-reopened threads place both prompt (`span[jsname="y5v2y"]`, `div.kwdzO`) and reply (`div[data-container-id="main-col"][jsname="KFl8ub"]` + `[data-container-id="rhs-col"]`) directly inside `div.CKgc1d[data-scope-id="turn"]`.
+  - **Streaming & Noise:** Active Stop button (`button[data-xid="ljhwxf"][aria-label="Stop"]:not(.Z3UdVc)`), `div.CKgc1d[data-scope-id="turn"]:not([data-complete="true"])`, `#goog-lr-2` live status; strip sr-only `[data-skip-highlighting]` (`[Highlight start]`/`[Highlight end]`) and `[aria-label="Feedback"]` survey regions.
+  - **Sidebar Discovery Limitation:** History sidebar items (`button.qqMZif[data-thread-id]`) are SPA `<button>` elements without `<a href>`, so `discover()` stays scoped to the active thread (zero internal `AimThreadsService` RPC calls). Public share URLs were not generated in Step 0 (`share` button is an async dialog proxy `#shrproxy*`); `/ai/share/<id>` and `/aimode/share/<id>` path support included alongside `?udm=50`.
+
+## Slice 5 Section 1 Audit — Permissions, Dynamic Registration & Classifier
+- **Status:** FROZEN (Exit Gate 1 Passed).
+- **Files Updated (+ Mirrored):** `manifest.json`, `content/platforms.js`, `background.js`, `popup.html`, `popup.js`.
+
+## Slice 5 Section 2 Audit — DOM-Only googleAiMode Adapter
+- **Status:** FROZEN (Exit Gate 2 Passed).
+- **Files Updated (+ Mirrored):** `content/adapters.js`, `content/main.js`.
+- **Verified Capabilities:**
+  - Dormancy & SPA Gate: 0 UI nodes and 0 `MutationObserver`s on regular Google Search (`?q=...`, `?udm=2`), with automatic mount/teardown across `pushState` / `replaceState` / `popstate` transitions to/from `?udm=50`.
+  - Dual-Layout Turn Extraction: Extracts both fresh live turns (`div.tonYlb[jsname="RH7zg"]`) and history-reopened turns (`div.CKgc1d[data-scope-id="turn"]` with `div.kwdzO` dates), preserving Markdown headings, pipe tables (`table.nOQsj`), fenced code blocks (`.aiModeUiCodeBlock__Container` + `.GlO4G` language), and `[Widget omitted: ...]` placeholders.
+  - Zero-Fetch Client-Only Citation Unwrapping: Unwraps `/url?q=...` and `/goto?url=...` locally via `URLSearchParams`, rejects `javascript:` / `data:` / internal Shopping `ibp=oshop` links, and deduplicates per turn.
+  - Streaming Stability, Abort, `AUTH` & `CHALLENGE` Gates: Bounded multi-poll stability check (`capture.complete = false` + truncation warning on timeout), `AbortSignal` / `Cancel` support, `AUTH` on Google sign-out, and non-retryable `CHALLENGE` on `/sorry/` / CAPTCHA.
+
+## Slice 5 Section 3 - v2.1.1 Release Packaging & Tag Closure
+- **Release Version:** `2.1.1` (`package.json`, `manifest.json`, `Doc-Stream-Exporter-v2.0.0-chrome-install/manifest.json`, `README.md`).
+- **Final Verified Test Count:** `196/196` passing (`0` failed, `0` skipped).
+- **Claude v2.1.0 Audit Backlog:** 100% closed (`F-01`, `F-05` `<=132`-char CWS description + popup AI disclosure, `F-10`, `F-15`).

@@ -37,7 +37,7 @@
     </div>
   </div>
 
-  <h2>Eligible Open Tabs (ChatGPT &amp; Gemini)</h2>
+  <h2>Eligible Open Tabs (ChatGPT, Claude &amp; Google AI)</h2>
   <div class="card">
     <div id="tab-list" class="tabs"></div>
     <div class="row">
@@ -56,9 +56,17 @@
   </div>
 
 
+  <h2>Google Search AI Mode (udm=50)</h2>
+  <div class="card">
+    <div class="sub" style="margin-bottom:6px;">Opt-in DOM-only exporter for www.google.com/search?udm=50 &amp; google.com/ai (leaves normal Search untouched).</div>
+    <div class="row">
+      <button id="btn-enable-google-ai" type="button" class="btn primary">Enable Google AI Mode</button>
+    </div>
+  </div>
+
   <h2>Optional Session AI Link Indexing</h2>
   <div class="card">
-    <div class="sub" style="margin-bottom:6px;">Session-only Gemini key (stored in chrome.storage.session; cleared when browser closes).</div>
+    <div class="sub" style="margin-bottom:6px;">Session-only Gemini key (kept in chrome.storage.session; cleared on browser exit). When triggered after per-run consent, sends selected URLs + short snippets (&le;500 chars) to Google's Gemini API.</div>
     <input id="ai-session-key" type="password" autocomplete="off" placeholder="Gemini API key (session only)">
     <div class="row">
       <button id="btn-enable-ai" type="button" class="btn primary">Enable AI</button>

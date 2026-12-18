@@ -73,12 +73,7 @@ test('Contract 1 & 8: manifest.json and background.js load content/normalize.js 
     'https://github.com/*',
     'https://api.github.com/*'
   ]);
-  assert.deepEqual(manifest.optional_host_permissions, [
-    'https://claude.ai/*',
-    'https://share.gemini.google/*',
-    'https://vertexaisearch.cloud.google.com/*',
-    'https://generativelanguage.googleapis.com/*'
-  ]);
+  assert.deepEqual(manifest.optional_host_permissions, ['https://claude.ai/*', 'https://share.gemini.google/*', 'https://vertexaisearch.cloud.google.com/*', 'https://generativelanguage.googleapis.com/*', 'https://www.google.com/*']);
 
   globalThis.chrome = {
     storage: { local: { async get() { return {}; }, async set() {} } },
