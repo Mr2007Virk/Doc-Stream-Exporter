@@ -107,3 +107,10 @@
 - **Release Version:** `2.1.1` (`package.json`, `manifest.json`, `Doc-Stream-Exporter-v2.0.0-chrome-install/manifest.json`, `README.md`).
 - **Final Verified Test Count:** `196/196` passing (`0` failed, `0` skipped).
 - **Claude v2.1.0 Audit Backlog:** 100% closed (`F-01`, `F-05` `<=132`-char CWS description + popup AI disclosure, `F-10`, `F-15`).
+
+## v2.1.2 — Audit Remediation, Static Sequence Guard & Public Verification Dossiers
+- Resolved P0 `N-01` comma-operator bugs in `content/normalize.js` (`normalizePlatform` & `defaultAuthorFor`).
+- Wired `DSX.captureFullConversation()` to `DSX.getAdapter()` in `content/main.js` for Google Search AI Mode.
+- Added zero-dependency `scripts/check-no-sequences.js` to `npm run check` and `tests/normalize.platform-labels.v211.test.js`.
+- Published `docs/PLATFORM_DISCOVERIES.md`, `docs/VERIFICATION.md`, audited `README.md` (`N-02`–`N-06`), and upgraded `.github/workflows/ci.yml`.
+- Live-verified: `200/200` tests passing (`0` failed, `0` skipped), `23`-entry runtime-only `dist/doc-stream-exporter.zip`.
