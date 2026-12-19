@@ -13,7 +13,8 @@
   ex.openSettings = () => DSX.rpc({ type: 'dsx:open-options' });
 
   /** provider: 'google' | 'github'. onCode is called with {user_code, verification_uri} for GitHub. */
-  ex.connect = function (provider, onCode) {
+  ex.connect = function (provider, onCode, opts) {
+    const extra = opts && opts.scope ? { scope: opts.scope } : {};
     return new Promise((resolve, reject) => {
       const port = chrome.runtime.connect({ name: 'dsx-auth' });
       port.onMessage.addListener((m) => {
@@ -22,7 +23,7 @@
         else if (m.op === 'error') { reject(new Error(m.message)); port.disconnect(); }
       });
       port.onDisconnect.addListener(() => reject(new Error('Connection to the extension closed.')));
-      port.postMessage({ op: 'connect', provider });
+      port.postMessage(Object.assign({ op: 'connect', provider }, extra));
     });
   };
 

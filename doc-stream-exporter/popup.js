@@ -217,6 +217,25 @@
       rpc({ type: 'dsx:open-options' }).catch((err) => setStatus(err.message, true));
     });
 
+    const optionalHostButtons = [
+      ['btn-enable-claude', 'https://claude.ai/*', 'Claude'],
+      ['btn-enable-gemini-share', 'https://share.gemini.google/*', 'Gemini Share'],
+      ['btn-enable-enterprise', 'https://vertexaisearch.cloud.google.com/*', 'Gemini Enterprise']
+    ];
+    optionalHostButtons.forEach(([btnId, origin, label]) => {
+      const elBtn = doc.getElementById(btnId);
+      if (elBtn) {
+        elBtn.addEventListener('click', async () => {
+          try {
+            const granted = await requestOriginPermission([origin]);
+            if (!granted) throw new Error('Optional permission was not granted for ' + origin + '.');
+            await rpc({ type: 'dsx:register-platform', origins: [origin] });
+            setStatus('Enabled ' + label + ' host access. Reopen popup to see open ' + label + ' tabs.');
+          } catch (err) { setStatus(err.message, true); }
+        });
+      }
+    });
+
     const googleAiBtn = doc.getElementById('btn-enable-google-ai');
     if (googleAiBtn) {
       googleAiBtn.addEventListener('click', async () => {

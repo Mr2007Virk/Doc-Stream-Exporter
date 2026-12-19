@@ -143,6 +143,10 @@
       h('div', { class: 'hint', text: 'One combined document becomes a Google Doc. Split parts and attachments are uploaded as files in the same folder.' }));
 
     el.hAccount = h('select');
+    el.hScope = h('select', {},
+      h('option', { value: 'public_repo', text: 'Public repos only (public_repo — recommended)' }),
+      h('option', { value: 'repo', text: 'Public & private repos (repo)' })
+    );
     el.hMode = h('select', { onchange: syncGithub }, h('option', { value: 'new', text: 'Create a new repository' }), h('option', { value: 'existing', text: 'Use an existing repository' }));
     el.hRepo = h('input', { type: 'text', value: 'chat-archive' });
     el.hVis = h('select', {}, h('option', { value: 'private', text: 'Private' }), h('option', { value: 'public', text: 'Public' }));
@@ -154,6 +158,7 @@
     el.hVisField = field('Visibility', el.hVis);
     el.hPanel = h('div', { class: 'subpanel' },
       field('GitHub account', el.hAccount),
+      field('OAuth permission scope (or connect a single-repo Fine-Grained PAT in Settings)', el.hScope),
       h('div', { class: 'bar' },
         h('button', { class: 'btn small', text: 'Connect GitHub account', onclick: () => connect('github') }),
         el.hMsg),
@@ -190,15 +195,17 @@
       fill(el.gAccount, accounts.google, 'No Google account connected');
       fill(el.hAccount, accounts.github, 'No GitHub account connected');
       if (!accounts.config.google) el.gMsg.textContent = 'Set your Google Client ID in Settings first.';
-      if (!accounts.config.github) el.hMsg.textContent = 'Set your GitHub Client ID in Settings first.';
+      if (accounts.config.githubScope) el.hScope.value = accounts.config.githubScope;
+      if (!accounts.config.github) el.hMsg.textContent = 'Add a GitHub Client ID or single-repo Fine-Grained PAT in Settings first.';
     }
 
     async function connect(provider) {
-      const cfgOk = accounts.config[provider === 'google' ? 'google' : 'github'];
+      const cfgOk = provider === 'google' ? accounts.config.google : Boolean(accounts.config.githubClientId || accounts.config.github);
       const msg = provider === 'google' ? el.gMsg : el.hMsg;
-      if (!cfgOk) { DSX.exporter.openSettings(); return; }
+      if (!cfgOk || (provider === 'github' && accounts.config.githubClientId === false)) { DSX.exporter.openSettings(); return; }
       msg.textContent = provider === 'google' ? 'Waiting for Google sign-in…' : 'Contacting GitHub…';
       try {
+        const connectOpts = provider === 'github' ? { scope: el.hScope.value } : undefined;
         const acc = await DSX.exporter.connect(provider, (c) => {
           el.hCode.textContent = '';
           el.hCode.append(
@@ -206,7 +213,7 @@
             h('div', { class: 'code', text: c.user_code }),
             h('a', { class: 'link', href: c.verification_uri, target: '_blank', rel: 'noopener', text: 'Open ' + c.verification_uri }));
           msg.textContent = 'Waiting for you to authorize…';
-        });
+        }, connectOpts);
         el.hCode.textContent = '';
         msg.textContent = 'Connected: ' + acc.label;
         accounts = await DSX.exporter.accounts();

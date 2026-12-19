@@ -17,6 +17,33 @@ const DSX = globalThis.DSX;
 
 const SETTINGS_KEY = 'dsx_settings';
 const ACCOUNTS_KEY = 'dsx_accounts';
+const DEFAULT_GITHUB_SCOPE = 'public_repo';
+const CLIENT_STATE_ALLOWLIST = new Set(['dsx_project_collection_v1', 'dsx_pending_project_import']);
+
+function normalizeGithubScope(raw) {
+  return raw === 'repo' ? 'repo' : DEFAULT_GITHUB_SCOPE;
+}
+
+async function lockStorageAreasOnBoot() {
+  if (typeof chrome === 'undefined' || !chrome.storage) return;
+  for (const areaName of ['local', 'session']) {
+    const area = chrome.storage[areaName];
+    if (area && typeof area.setAccessLevel === 'function') {
+      try {
+        await area.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+      } catch (_) { /* ignore in legacy stubs */ }
+    }
+  }
+}
+lockStorageAreasOnBoot();
+if (typeof chrome !== 'undefined' && chrome.runtime) {
+  if (chrome.runtime.onInstalled && typeof chrome.runtime.onInstalled.addListener === 'function') {
+    chrome.runtime.onInstalled.addListener(() => { lockStorageAreasOnBoot(); });
+  }
+  if (chrome.runtime.onStartup && typeof chrome.runtime.onStartup.addListener === 'function') {
+    chrome.runtime.onStartup.addListener(() => { lockStorageAreasOnBoot(); });
+  }
+}
 const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/userinfo.email'
@@ -102,16 +129,18 @@ async function googleToken(email) {
   return acc.token;
 }
 
-/* ---------------- GitHub auth (device flow, no client secret) ---------------- */
-async function connectGithub(onCode) {
-  const { githubClientId } = await getSettings();
-  if (!githubClientId) throw new Error('GitHub OAuth Client ID is not set. Open the extension settings and add it.');
+/* ---------------- GitHub auth (least-privilege public_repo default + Fine-Grained PAT) ---------------- */
+async function connectGithub(onCode, requestedScope) {
+  const settings = await getSettings();
+  const githubClientId = settings.githubClientId;
+  if (!githubClientId) throw new Error('GitHub OAuth Client ID is not set. Open the extension settings to add a Client ID or connect a Fine-Grained PAT.');
+  const effectiveScope = normalizeGithubScope(requestedScope || settings.githubScope);
   const jsonHdr = { Accept: 'application/json', 'Content-Type': 'application/json' };
   const d = await jsonFetch('https://github.com/login/device/code', {
-    method: 'POST', headers: jsonHdr, body: JSON.stringify({ client_id: githubClientId, scope: 'repo' })
+    method: 'POST', headers: jsonHdr, body: JSON.stringify({ client_id: githubClientId, scope: effectiveScope })
   });
   if (!d.device_code) throw new Error(d.error_description || 'GitHub did not start the device flow. Enable "Device Flow" on your OAuth app.');
-  onCode({ user_code: d.user_code, verification_uri: d.verification_uri });
+  onCode({ user_code: d.user_code, verification_uri: d.verification_uri, scope: effectiveScope });
   const deadline = Date.now() + d.expires_in * 1000;
   let interval = d.interval || 5;
   while (Date.now() < deadline) {
@@ -123,9 +152,9 @@ async function connectGithub(onCode) {
     if (t.access_token) {
       const user = await jsonFetch('https://api.github.com/user', { headers: bearer(t.access_token, { Accept: 'application/vnd.github+json' }) });
       const accounts = await getAccounts();
-      accounts.github[user.login] = { login: user.login, name: user.name || '', token: t.access_token };
+      accounts.github[user.login] = { login: user.login, name: user.name || '', token: t.access_token, scope: effectiveScope, authType: 'oauth_device' };
       await saveAccounts(accounts);
-      return { id: user.login, label: user.login };
+      return { id: user.login, label: user.login, scope: effectiveScope };
     }
     if (t.error === 'authorization_pending') continue;
     if (t.error === 'slow_down') { interval += 5; continue; }
@@ -134,13 +163,34 @@ async function connectGithub(onCode) {
   throw new Error('Timed out waiting for GitHub authorization.');
 }
 
+async function connectGithubPat(msg, sender) {
+  if (!isTrustedExtensionPageSender(sender)) {
+    throw makeSwError('FORBIDDEN_SENDER', 'GitHub tokens can only be configured from trusted extension pages.');
+  }
+  const token = typeof (msg && msg.token) === 'string' ? msg.token.trim() : '';
+  if (!token) throw new Error('Paste a GitHub Fine-Grained Personal Access Token first.');
+  const user = await jsonFetch('https://api.github.com/user', {
+    headers: bearer(token, { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' })
+  });
+  const accounts = await getAccounts();
+  accounts.github[user.login] = { login: user.login, name: user.name || '', token, scope: 'fine_grained_pat', authType: 'pat' };
+  await saveAccounts(accounts);
+  return { id: user.login, label: user.login, scope: 'fine_grained_pat' };
+}
+
 /* ---------------- accounts API for the UI ---------------- */
 async function listAccounts() {
   const [a, s] = await Promise.all([getAccounts(), getSettings()]);
+  const hasGhAccounts = Object.keys(a.github).length > 0;
   return {
     google: Object.values(a.google).map((x) => ({ id: x.email, label: x.email })),
-    github: Object.values(a.github).map((x) => ({ id: x.login, label: x.login })),
-    config: { google: !!s.googleClientId, github: !!s.githubClientId },
+    github: Object.values(a.github).map((x) => ({ id: x.login, label: x.login, scope: x.scope || 'repo' })),
+    config: {
+      google: !!s.googleClientId,
+      github: !!(s.githubClientId || hasGhAccounts),
+      githubClientId: !!s.githubClientId,
+      githubScope: normalizeGithubScope(s.githubScope)
+    },
     partSize: s.partSize || 25000
   };
 }
@@ -407,15 +457,46 @@ async function runExport(job, files, progress) {
   throw new Error('Unknown destination: ' + job.destination);
 }
 
+const COOKIE_FETCH_HOST_RE = /^(chatgpt\.com|claude\.ai|gemini\.google\.com)$/i;
+
+function fetchCredentialsForUrl(rawUrl) {
+  const u = new URL(String(rawUrl || '').trim());
+  return COOKIE_FETCH_HOST_RE.test(u.hostname) ? 'include' : 'omit';
+}
+
 async function fetchForContent(url) {
   if (!isAllowedFetchUrl(url) || /^generativelanguage\.googleapis\.com$/i.test(new URL(url).hostname)) {
     throw new Error('Refused background fetch for untrusted or non-HTTPS URL.');
   }
-  const res = await fetch(url, { credentials: 'include' });
+  const res = await fetch(url, { credentials: fetchCredentialsForUrl(url) });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const buf = new Uint8Array(await res.arrayBuffer());
   if (buf.length > 40 * 1024 * 1024) throw new Error('File is larger than 40 MB');
   return { b64: DSX.bytesToBase64(buf), mime: res.headers.get('content-type') || '' };
+}
+
+async function handleClientStateStorage(msg, sender) {
+  if (!isAllowedSender(sender)) {
+    throw makeSwError('UNAUTHORIZED_SENDER', 'Unauthorized message sender.');
+  }
+  const key = String((msg && msg.key) || '');
+  if (!CLIENT_STATE_ALLOWLIST.has(key)) {
+    throw makeSwError('FORBIDDEN_STORAGE_KEY', 'Content scripts cannot access protected storage key: ' + key);
+  }
+  const op = String((msg && msg.op) || '');
+  if (op === 'get') {
+    const r = await chrome.storage.local.get(key);
+    return { ok: true, value: r && Object.prototype.hasOwnProperty.call(r, key) ? r[key] : null };
+  }
+  if (op === 'set') {
+    await chrome.storage.local.set({ [key]: msg.value });
+    return { ok: true };
+  }
+  if (op === 'remove') {
+    await chrome.storage.local.remove(key);
+    return { ok: true };
+  }
+  throw makeSwError('INVALID_STORAGE_OP', 'Unsupported client-state operation.');
 }
 
 function safePost(port, msg) { try { port.postMessage(msg); } catch (e) { /* port closed */ } }
@@ -444,7 +525,7 @@ function handleAuthPort(port) {
     try {
       const account = msg.provider === 'google'
         ? await connectGoogle()
-        : await connectGithub((c) => safePost(port, { op: 'code', ...c }));
+        : await connectGithub((c) => safePost(port, { op: 'code', ...c }), msg.scope);
       safePost(port, { op: 'connected', account });
     } catch (e) {
       safePost(port, { op: 'error', message: e && e.message ? e.message : String(e) });
@@ -519,12 +600,24 @@ async function registerPlatformContentScripts(target) {
   return { ok: true, id: spec.id, platform: spec.platform, registered: true, updated: alreadyRegistered, matches };
 }
 
+function eligiblePlatformForTabUrl(rawUrl) {
+  if (!rawUrl) return null;
+  const base = supportedPlatformForUrl(rawUrl);
+  if (base) return base;
+  if (DSX && DSX.platforms && typeof DSX.platforms.classify === 'function') {
+    const c = DSX.platforms.classify(rawUrl);
+    if (c && c.platform === 'google-ai-mode') return 'Google AI Mode';
+  }
+  return null;
+}
+
 async function listEligibleTabs() {
   if (!chrome.tabs || typeof chrome.tabs.query !== 'function') return { tabs: [] };
   const allTabs = await chrome.tabs.query({});
   const eligible = [];
   for (const tab of allTabs || []) {
-    const platform = supportedPlatformForUrl(tab.url || '');
+    const tabUrl = typeof tab.url === 'string' ? tab.url : '';
+    const platform = eligiblePlatformForTabUrl(tabUrl);
     if (!platform || typeof tab.id !== 'number') continue;
     const classified = (DSX && DSX.platforms && typeof DSX.platforms.classify === 'function')
       ? DSX.platforms.classify(tab.url || '')
@@ -554,7 +647,7 @@ async function activateTabs(tabIds, mode) {
     if (chrome.tabs && typeof chrome.tabs.get === 'function') {
       let tabInfo = null;
       try { tabInfo = await chrome.tabs.get(tabId); } catch (_) { tabInfo = null; }
-      if (!tabInfo || !supportedPlatformForUrl(tabInfo.url || '')) continue;
+      if (!tabInfo || !eligiblePlatformForTabUrl(tabInfo.url || '')) continue;
     }
     try {
       await chrome.tabs.sendMessage(tabId, { type: msgType });
@@ -815,6 +908,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'dsx:disconnect': return disconnect(msg.provider, msg.id);
       case 'dsx:open-options': chrome.runtime.openOptionsPage(); return { ok: true };
       case 'dsx:fetch': return fetchForContent(msg.url);
+      case 'dsx:client-state': return handleClientStateStorage(msg, sender);
+      case 'dsx:connect-github-pat': return connectGithubPat(msg, sender);
       case 'dsx:list-eligible-tabs':
         if (!isTrustedExtensionPageSender(sender)) throw makeSwError('FORBIDDEN_SENDER', 'Tab listing is restricted to trusted extension pages.');
         return listEligibleTabs();
@@ -841,6 +936,8 @@ if (typeof module !== 'undefined' && module.exports) {
     supportedPlatformForUrl, normalizeProjectShareUrl, listEligibleTabs, activateTabs,
     openProjectLinkImport, routePlatformLink, registerPlatformContentScripts,
     isAllowedSender, isAllowedFetchUrl, CONTENT_SCRIPT_FILES, DOC_LIMIT,
-    handleAiIndex, setAiSessionConfig, getAiSessionStatus, AI_SESSION_KEY
+    handleAiIndex, setAiSessionConfig, getAiSessionStatus, AI_SESSION_KEY,
+    lockStorageAreasOnBoot, handleClientStateStorage, fetchForContent, fetchCredentialsForUrl,
+    connectGithub, connectGithubPat, DEFAULT_GITHUB_SCOPE, COOKIE_FETCH_HOST_RE
   };
 }

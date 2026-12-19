@@ -562,7 +562,7 @@
   }
 
   async function continueProjectCollection() {
-    if (projectRunning || !g.chrome || !chrome.storage || !chrome.storage.local) return;
+    if (projectRunning || !g.chrome || (!chrome.storage && !chrome.runtime)) return;
     const state = await DSX.project.getState();
     if (!state || state.status !== 'running') return;
     if (Number.isFinite(state.version) && state.version > 2) {
@@ -841,7 +841,9 @@
             DSX.ui.toast('Opened link in a new tab for discovery.', 4500);
             return;
           }
-          if (g.chrome && chrome.storage && chrome.storage.local) {
+          if (DSX.clientStorage && typeof DSX.clientStorage.set === 'function') {
+            await DSX.clientStorage.set('dsx_pending_project_import', { url: targetUrl, requestedAt: new Date().toISOString() });
+          } else if (g.chrome && chrome.storage && chrome.storage.local) {
             await chrome.storage.local.set({ dsx_pending_project_import: { url: targetUrl, requestedAt: new Date().toISOString() } });
           }
           location.assign(targetUrl);
@@ -877,19 +879,31 @@
     }
   });
 
+  async function getPendingImportRecord() {
+    if (DSX.clientStorage && typeof DSX.clientStorage.get === 'function') return DSX.clientStorage.get('dsx_pending_project_import');
+    if (g.chrome && chrome.storage && chrome.storage.local) {
+      const stored = await chrome.storage.local.get('dsx_pending_project_import');
+      return stored && stored.dsx_pending_project_import;
+    }
+    return null;
+  }
+  async function clearPendingImportRecord() {
+    if (DSX.clientStorage && typeof DSX.clientStorage.remove === 'function') return DSX.clientStorage.remove('dsx_pending_project_import');
+    if (g.chrome && chrome.storage && chrome.storage.local) await chrome.storage.local.remove('dsx_pending_project_import');
+  }
+
   async function checkPendingProjectImport() {
-    if (!g.chrome || !chrome.storage || !chrome.storage.local || !DSX.project || typeof DSX.project.discoverProjectPage !== 'function') return;
-    const stored = await chrome.storage.local.get('dsx_pending_project_import');
-    const pending = stored && stored.dsx_pending_project_import;
+    if (!g.chrome || (!chrome.storage && !chrome.runtime) || !DSX.project || typeof DSX.project.discoverProjectPage !== 'function') return;
+    const pending = await getPendingImportRecord();
     if (!pending || !pending.url) return;
     let safePendingUrl = pending.url;
     if (typeof DSX.project.parseProjectLink === 'function') {
       try { safePendingUrl = DSX.project.parseProjectLink(pending.url); }
-      catch (_) { await chrome.storage.local.remove('dsx_pending_project_import'); return; }
+      catch (_) { await clearPendingImportRecord(); return; }
     }
     const hereClean = location.origin + location.pathname.replace(/\/+$/, '') + (location.search || '');
     if (hereClean !== safePendingUrl && !location.href.startsWith(safePendingUrl)) return;
-    await chrome.storage.local.remove('dsx_pending_project_import');
+    await clearPendingImportRecord();
     if (DSX.ui && DSX.ui.showPanel) DSX.ui.showPanel();
     const discovered = await DSX.project.discoverProjectPage({ waitMs: 10000 });
     if (!discovered.sections.length) {

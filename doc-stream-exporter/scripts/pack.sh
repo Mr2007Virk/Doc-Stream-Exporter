@@ -11,6 +11,7 @@ cp "$SOURCE_DIR/manifest.json" "$SOURCE_DIR/shared.js" "$SOURCE_DIR/background.j
   "$SOURCE_DIR/options.html" "$SOURCE_DIR/options.js" "$SOURCE_DIR/popup.html" \
   "$SOURCE_DIR/popup.js" "$SOURCE_DIR/icon.png" "$SOURCE_DIR/README.md" "$BUILD_DIR/"
 cp -R "$SOURCE_DIR/content" "$BUILD_DIR/content"
+cp -R "$SOURCE_DIR/icons" "$BUILD_DIR/icons"
 
 if [ ! -d "$INSTALL_DIR" ]; then
   echo "ERROR: checked-in Chrome install folder is missing." >&2
