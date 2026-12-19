@@ -417,9 +417,7 @@
     if (!folder) throw new Error('No project folder specified.');
     if (!folder.element || !folder.element.isConnected) {
       if (folder.projectUrl) {
-        if (g.chrome && chrome.storage && chrome.storage.local) {
-          await chrome.storage.local.set({ dsx_pending_project_import: { url: folder.projectUrl, requestedAt: new Date().toISOString() } });
-        }
+        await csSet('dsx_pending_project_import', { url: folder.projectUrl, requestedAt: new Date().toISOString() });
         location.assign(folder.projectUrl);
         return [];
       }
@@ -442,17 +440,15 @@
       });
       observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-current', 'data-state'] });
     });
-    if (folder.projectUrl && g.chrome && chrome.storage && chrome.storage.local) {
-      await chrome.storage.local.set({ dsx_pending_project_import: { url: folder.projectUrl, requestedAt: new Date().toISOString() } });
+    if (folder.projectUrl) {
+      await csSet('dsx_pending_project_import', { url: folder.projectUrl, requestedAt: new Date().toISOString() });
     }
     folder.element.click();
     await mutation;
     if (observer) observer.disconnect();
     if (!changed) await wait(450);
     if (folder.projectSlug && location.pathname.toLowerCase().includes(folder.projectSlug)) {
-      if (g.chrome && chrome.storage && chrome.storage.local) {
-        await chrome.storage.local.remove('dsx_pending_project_import');
-      }
+      await csRemove('dsx_pending_project_import');
       const pageDisc = await P.discoverProjectPage();
       return pageDisc.sections;
     }
@@ -719,17 +715,33 @@
     });
   };
 
+  async function csGet(key) {
+    if (DSX && DSX.clientStorage && typeof DSX.clientStorage.get === 'function') return DSX.clientStorage.get(key);
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      const r = await chrome.storage.local.get(key);
+      return r ? r[key] || null : null;
+    }
+    return null;
+  }
+  async function csSet(key, val) {
+    if (DSX && DSX.clientStorage && typeof DSX.clientStorage.set === 'function') return DSX.clientStorage.set(key, val);
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) await chrome.storage.local.set({ [key]: val });
+  }
+  async function csRemove(key) {
+    if (DSX && DSX.clientStorage && typeof DSX.clientStorage.remove === 'function') return DSX.clientStorage.remove(key);
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) await chrome.storage.local.remove(key);
+  }
+
   P.getState = async function () {
-    const result = await chrome.storage.local.get(STATE_KEY);
-    return result[STATE_KEY] || null;
+    return (await csGet(STATE_KEY)) || null;
   };
 
   P.setState = async function (state) {
-    await chrome.storage.local.set({ [STATE_KEY]: state });
+    await csSet(STATE_KEY, state);
   };
 
   P.clearState = async function () {
-    await chrome.storage.local.remove(STATE_KEY);
+    await csRemove(STATE_KEY);
   };
 
   // A stored collection blocks a new start while it is running, paused, or complete

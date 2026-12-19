@@ -254,5 +254,58 @@
     return DSX.concatBytes(parts.concat(central, [end]));
   };
 
+  /* ---------- Content-script client state bridge (TRUSTED_CONTEXTS compatible) ---------- */
+  const CLIENT_STATE_RESTRICTED_RE = /Access to storage is not allowed|TRUSTED_CONTEXTS|not allowed from this context/i;
+  function clientStateRpc(payload) {
+    return new Promise((resolve, reject) => {
+      if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.sendMessage !== 'function') {
+        reject(new Error('Extension runtime messaging is unavailable.'));
+        return;
+      }
+      chrome.runtime.sendMessage(payload, (res) => {
+        const err = chrome.runtime.lastError;
+        if (err) { reject(new Error(err.message)); return; }
+        if (res && res.error) { reject(new Error(res.error)); return; }
+        resolve(res || {});
+      });
+    });
+  }
+  DSX.clientStorage = {
+    async get(key) {
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && typeof chrome.storage.local.get === 'function') {
+        try {
+          const r = await chrome.storage.local.get(key);
+          return r && Object.prototype.hasOwnProperty.call(r, key) ? r[key] : null;
+        } catch (err) {
+          if (!CLIENT_STATE_RESTRICTED_RE.test(String((err && err.message) || err))) throw err;
+        }
+      }
+      const res = await clientStateRpc({ type: 'dsx:client-state', op: 'get', key });
+      return res.value !== undefined ? res.value : null;
+    },
+    async set(key, value) {
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && typeof chrome.storage.local.set === 'function') {
+        try {
+          await chrome.storage.local.set({ [key]: value });
+          return;
+        } catch (err) {
+          if (!CLIENT_STATE_RESTRICTED_RE.test(String((err && err.message) || err))) throw err;
+        }
+      }
+      await clientStateRpc({ type: 'dsx:client-state', op: 'set', key, value });
+    },
+    async remove(key) {
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && typeof chrome.storage.local.remove === 'function') {
+        try {
+          await chrome.storage.local.remove(key);
+          return;
+        } catch (err) {
+          if (!CLIENT_STATE_RESTRICTED_RE.test(String((err && err.message) || err))) throw err;
+        }
+      }
+      await clientStateRpc({ type: 'dsx:client-state', op: 'remove', key });
+    }
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = DSX;
 })(globalThis);

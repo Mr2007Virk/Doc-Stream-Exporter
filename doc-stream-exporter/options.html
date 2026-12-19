@@ -5,42 +5,61 @@
 <title>Doc Stream Exporter – Settings</title>
 <style>
   :root { color-scheme: light dark; }
-  body { font: 15px/1.55 system-ui, sans-serif; max-width: 720px; margin: 32px auto; padding: 0 20px; }
+  body { font: 15px/1.55 system-ui, sans-serif; max-width: 740px; margin: 32px auto; padding: 0 20px; }
   h1 { font-size: 22px; margin-bottom: 4px; }
-  h2 { font-size: 16px; margin-top: 32px; }
+  h2 { font-size: 16px; margin-top: 28px; }
   label { display: block; margin: 14px 0 4px; font-weight: 600; }
-  input[type=text], input[type=number] { width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; }
-  code { background: rgba(127,127,127,.18); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+  input[type=text], input[type=password], input[type=number], select { width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; }
+  code { background: rgba(127,127,127,.18); padding: 2px 6px; border-radius: 4px; word-break: break-all; }
   button { font: inherit; padding: 7px 14px; cursor: pointer; }
-  .hint { opacity: .75; font-size: 13px; margin: 4px 0 0; }
-  .row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+  .hint { opacity: .78; font-size: 13px; margin: 4px 0 0; }
+  .row { display: flex; align-items: center; gap: 10px; margin: 6px 0; flex-wrap: wrap; }
   .row span { flex: 1; }
-  #status { margin-left: 10px; opacity: .8; }
+  .footer { margin-top: 36px; padding-top: 14px; border-top: 1px solid rgba(127,127,127,.25); font-size: 12px; opacity: .75; }
+  #status, #pat-status { margin-left: 10px; opacity: .85; font-size: 13px; }
 </style>
 </head>
 <body>
 <h1>Doc Stream Exporter</h1>
-<p class="hint">Settings are stored only in this browser profile. See README.md for the one-time setup of each service.</p>
+<p class="hint">Settings are stored locally in <code>chrome.storage.local</code> (locked to trusted extension contexts; inaccessible to page content scripts).</p>
 
-<h2>Google Drive / Docs</h2>
+<h2>Google Drive / Docs (Optional BYO OAuth)</h2>
 <label for="gid">OAuth Client ID (type: Web application)</label>
 <input id="gid" type="text" placeholder="1234567890-abc.apps.googleusercontent.com" autocomplete="off">
-<p class="hint">Add this exact URI as an <em>Authorized redirect URI</em> in Google Cloud Console:</p>
-<p><code id="redirect"></code></p>
+<p class="hint">Add this exact URI as an <em>Authorized redirect URI</em> in Google Cloud Console (note: Chrome and Microsoft Edge assign different extension IDs, so copy the exact URI shown in each browser):</p>
+<div class="row">
+  <code id="redirect"></code>
+  <button id="copy-redirect" type="button">Copy Redirect URI</button>
+</div>
 
-<h2>GitHub</h2>
-<label for="ghid">OAuth App Client ID (Device Flow enabled)</label>
+<h2>GitHub Export (Least-Privilege Options)</h2>
+<label for="ghid">Option A — OAuth App Client ID (Device Flow enabled, no client secret)</label>
 <input id="ghid" type="text" placeholder="Iv1.0123456789abcdef" autocomplete="off">
-<p class="hint">No client secret is needed or stored.</p>
+<label for="ghscope">Default OAuth Device-Flow Scope</label>
+<select id="ghscope">
+  <option value="public_repo">public_repo — Public repositories only (Recommended least privilege)</option>
+  <option value="repo">repo — Public &amp; private repositories (Opt-in)</option>
+</select>
+<p class="hint">To grant access to <strong>one single private repository</strong> without granting global <code>repo</code> access (or without creating an OAuth App), connect a Fine-Grained Personal Access Token below:</p>
+<label for="ghpat">Option B — Fine-Grained Personal Access Token (Scoped to 1 repository, Contents: Read &amp; write)</label>
+<div class="row">
+  <input id="ghpat" type="password" placeholder="github_pat_..." autocomplete="off" style="flex:1;">
+  <button id="connect-pat" type="button">Connect PAT</button>
+  <span id="pat-status"></span>
+</div>
 
 <h2>Defaults</h2>
 <label for="part">Characters per part when splitting into parts</label>
 <input id="part" type="number" min="1000" step="1000" value="25000">
 
-<p><button id="save">Save settings</button><span id="status"></span></p>
+<p><button id="save" type="button">Save settings</button><span id="status"></span></p>
 
 <h2>Connected accounts</h2>
 <div id="accounts"><p class="hint">Loading…</p></div>
+
+<div class="footer">
+  Independent open-source extension — not affiliated with, endorsed by, or sponsored by OpenAI, Google, or Anthropic. Optional Gemini link-indexing uses your session-only API key and sends link snippets directly to Google only after explicit per-run consent.
+</div>
 
 <script src="options.js"></script>
 </body>
